@@ -12,6 +12,7 @@ import {
 type Banks = Record<PlayingWindow, FaustVoiceBank>;
 type WindowRoutes = Record<PlayingWindow, Record<SynthSlot, GainNode>>;
 type VoiceGraph = { context: AudioContext; ready: Promise<Banks>; banks?: Banks };
+type EnvelopeTrace = { part: PlayingWindow; model: SynthModel; voice: VoiceEnvelope };
 const voiceBanks = ([upper, lower]: FaustVoiceControls[]): Banks =>
   ({ upper: new FaustVoiceBank(upper), lower: new FaustVoiceBank(lower) });
 
@@ -27,7 +28,7 @@ export class Synth {
   private guitarBuses?: Record<PlayingWindow, GainNode>;
   private guitarSends?: WindowRoutes;
   private guitarAmps?: Record<SynthSlot, ReturnType<typeof createGuitarAmp>>;
-  private readonly traces: Record<SynthSlot, VoiceEnvelope[]> = { A: [], B: [] };
+  private readonly traces: Record<SynthSlot, EnvelopeTrace[]> = { A: [], B: [] };
   private voices?: Banks;
   private tones?: Record<SynthSlot, SynthTone>;
   private readonly factories: Partial<Record<AdditionalModel, ReturnType<typeof loadVoiceFactory>>> = {};
@@ -149,17 +150,21 @@ export class Synth {
     }
   }
 
-  envelopeTrace(slot: SynthSlot) {
+  envelopeTrace(slot: SynthSlot, part: PlayingWindow) {
     const now = this.context?.currentTime ?? 0;
-    const voice = this.traces[slot].reduce<VoiceEnvelope | undefined>((latest, candidate) =>
-      !candidate.cancelled && candidate.startedAt <= now && now < candidate.freeAt
-        && (!latest || candidate.startedAt >= latest.startedAt) ? candidate : latest, undefined);
+    const model = this.patches[slot].model;
+    const voice = this.traces[slot].reduce<VoiceEnvelope | undefined>((latest, trace) => {
+      const candidate = trace.voice;
+      return trace.part === part && trace.model === model
+        && !candidate.cancelled && candidate.startedAt <= now && now < candidate.freeAt
+        && (!latest || candidate.startedAt >= latest.startedAt) ? candidate : latest;
+    }, undefined);
     return voice && { voice, now };
   }
 
-  private trackEnvelope(slot: SynthSlot, voice: VoiceEnvelope, now: number): void {
-    const active = this.traces[slot].filter(trace => !trace.cancelled && trace.freeAt > now);
-    active.push(voice);
+  private trackEnvelope(slot: SynthSlot, part: PlayingWindow, voice: VoiceEnvelope, now: number): void {
+    const active = this.traces[slot].filter(trace => !trace.voice.cancelled && trace.voice.freeAt > now);
+    active.push({ part, model: this.patches[slot].model, voice });
     this.traces[slot] = active;
   }
 
@@ -197,8 +202,8 @@ export class Synth {
         for (const previous of banks) {
           if (previous !== bank) previous.releaseHeld(event.voice, now);
         }
-        const voice = bank.attack(event, now, delay, voiceShape(patch));
-        this.trackEnvelope(slot, voice, now);
+        const voice = bank.attack(event, now, delay, voiceShape(patch, event.window));
+        this.trackEnvelope(slot, event.window, voice, now);
       }
     }
   }
@@ -212,8 +217,9 @@ export class Synth {
     const patch = this.patches[slot];
     const bank = this.bankFor(event.window, patch.model);
     if (!bank) return () => {};
-    const { voice, cancel } = bank.schedule(event, now, onset, onset + (until - at) / 1000, voiceShape(patch));
-    this.trackEnvelope(slot, voice, now);
+    const shape = voiceShape(patch, event.window);
+    const { voice, cancel } = bank.schedule(event, now, onset, onset + (until - at) / 1000, shape);
+    this.trackEnvelope(slot, event.window, voice, now);
     return () => cancel(context.currentTime);
   }
 

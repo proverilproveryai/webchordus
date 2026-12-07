@@ -28,7 +28,10 @@ function layoutEditors(instrument: HTMLElement): HTMLElement {
   const tabs = instrument.querySelector('.sections')!;
   const chords = instrument.querySelector('#panel-chords')!;
   chords.removeAttribute('role');
-  chords.removeAttribute('aria-labelledby');
+  const heading = document.createElement('h2');
+  heading.id = 'chords-heading';
+  heading.textContent = 'Аккорды';
+  chords.setAttribute('aria-labelledby', heading.id);
   const visualTab = tabs.querySelector('#tab-chords')!;
   visualTab.id = 'tab-visual';
   visualTab.textContent = 'Визуализация';
@@ -48,7 +51,8 @@ function layoutEditors(instrument: HTMLElement): HTMLElement {
   visual.setAttribute('role', 'tabpanel');
   visual.setAttribute('aria-labelledby', visualTab.id);
   panels.append(visual, ...instrument.querySelectorAll('#panel-routing, #panel-synths, #panel-effects'));
-  pane.append(tabs, channel, panels);
+  pane.append(channel, panels);
+  chords.before(heading, tabs);
   chords.after(pane);
   instrument.querySelector('#fx-channel')!.closest('label')!.remove();
   return visual;

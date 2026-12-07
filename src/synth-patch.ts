@@ -1,6 +1,7 @@
 import type { VoiceParameters } from './faust-audio.ts';
+import type { PlayingWindow } from './instrument.ts';
 
-export const ADDITIONAL_MODELS = ['guitar', 'harpsichord', 'vintage-poly', 'dub-resonator'] as const;
+export const ADDITIONAL_MODELS = ['guitar', 'harpsichord', 'vintage-poly', 'dub-resonator', 'nocturne'] as const;
 export const MODELS = ['classic', 'sine', 'triangle', ...ADDITIONAL_MODELS] as const;
 export type SynthModel = (typeof MODELS)[number];
 export type AdditionalModel = (typeof ADDITIONAL_MODELS)[number];
@@ -12,7 +13,7 @@ export const SYNTH_SLOTS = ['A', 'B'] as const;
 
 export type Envelope = { attack: number; decay: number; sustain: number; release: number };
 
-export const SYNTH_ENVELOPES = {
+const baseEnvelopes = {
   classic: { attack: 12, decay: 120, sustain: 60, release: 160 },
   sine: { attack: 12, decay: 120, sustain: 75, release: 180 },
   triangle: { attack: 8, decay: 140, sustain: 55, release: 180 },
@@ -20,7 +21,23 @@ export const SYNTH_ENVELOPES = {
   harpsichord: { attack: 3, decay: 280, sustain: 18, release: 110 },
   'vintage-poly': { attack: 32, decay: 260, sustain: 70, release: 430 },
   'dub-resonator': { attack: 8, decay: 165, sustain: 62, release: 420 },
-} satisfies Record<SynthModel, Envelope>;
+} satisfies Record<Exclude<SynthModel, 'nocturne'>, Envelope>;
+
+export function defaultEnvelope(model: SynthModel, part: PlayingWindow): Envelope {
+  if (model === 'nocturne') {
+    return part === 'upper'
+      ? { attack: 320, decay: 360, sustain: 75, release: 1500 }
+      : { attack: 6, decay: 80, sustain: 18, release: 100 };
+  }
+  const { attack, decay, sustain, release } = baseEnvelopes[model];
+  return part === 'upper'
+    ? { attack, decay, sustain: Math.max(64, sustain), release: Math.max(850, release) }
+    : { attack: Math.min(8, attack), decay: Math.min(90, decay), sustain: Math.min(20, sustain), release: Math.min(110, release) };
+}
+
+function createEnvelopes(part: PlayingWindow): Record<SynthModel, Envelope> {
+  return Object.fromEntries(MODELS.map(model => [model, defaultEnvelope(model, part)])) as Record<SynthModel, Envelope>;
+}
 
 export const SYNTH_MODULATION = {
   classic: { vibrato: 0, chorus: 0 },
@@ -30,13 +47,14 @@ export const SYNTH_MODULATION = {
   harpsichord: { octaveRegister: 30, pluck: 45 },
   'vintage-poly': { pwm: 40, sub: 22, chorus: 45 },
   'dub-resonator': { strike: 35, damp: 45, ring: 42 },
+  nocturne: { spread: 48, bloom: 55, tone: 45 },
 };
 
 export function createPatch() {
   return {
     model: 'classic' as SynthModel,
     pitch: 0,
-    envelopes: structuredClone(SYNTH_ENVELOPES),
+    envelopes: { upper: createEnvelopes('upper'), lower: createEnvelopes('lower') },
     modulation: structuredClone(SYNTH_MODULATION),
   };
 }
@@ -44,9 +62,9 @@ export function createPatch() {
 export type SynthPatch = ReturnType<typeof createPatch>;
 export type VoiceShape = { parameters: VoiceParameters; envelope: Envelope; tail: number; minimum: number };
 
-export function voiceShape(patch: SynthPatch): VoiceShape {
+export function voiceShape(patch: SynthPatch, part: PlayingWindow): VoiceShape {
   const { model } = patch;
-  const envelope = { ...patch.envelopes[model] };
+  const envelope = { ...patch.envelopes[part][model] };
   const attack = envelope.attack / 1000;
   const decay = envelope.decay / 1000;
   const release = envelope.release / 1000;
@@ -65,6 +83,11 @@ export function voiceShape(patch: SynthPatch): VoiceShape {
     case 'dub-resonator': {
       const { strike, damp, ring } = modulation[model];
       tone = { strike: strike / 100, damp: damp / 100, ring: ring / 100 };
+      break;
+    }
+    case 'nocturne': {
+      const { spread, bloom, tone: cutoff } = modulation[model];
+      tone = { spread: spread / 100, bloom: bloom / 100, tone: cutoff / 100 };
       break;
     }
     default:

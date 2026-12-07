@@ -358,6 +358,9 @@ a:focus-visible { outline: 2px solid #fff2e2; outline-offset: 2px; }
 .synth-editor, .fx-panel { display: grid; gap: .55rem; }
 .synth-heading, .synth-row { display: grid; align-items: center; gap: .45rem; }
 .synth-heading { grid-template-columns: 1fr auto; }
+.synth-heading > .knob { grid-area: 1 / 2; }
+.envelope-profiles { grid-column: 1 / -1; }
+.envelope-profiles button { min-width: 0; padding-inline: .25rem; font-size: .8rem; }
 .synth-heading h2, #panel-routing h2 { margin: 0; font-size: 1rem; color: var(--accent); }
 .synth-heading .knob { grid-template-columns: auto 2.75rem minmax(2.4rem, auto); grid-template-rows: 2.75rem; }
 .synth-envelope { grid-template-columns: minmax(3.75rem, 1fr) minmax(0, 2fr); }

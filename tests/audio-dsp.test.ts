@@ -348,6 +348,47 @@ test('Dub Resonator plays in tune, retriggers and shapes the attack and ringing 
   assert.ok(rms(tail.slice(-2048)) < .00001, 'The release becomes quiet');
 });
 
+test('Nocturne detunes the side voices and delays vibrato until after the attack', async () => {
+  const dsp = await compile('nocturne');
+  const output = [new Float32Array(blockSize)];
+  let stamp = 0;
+  const set = (values: Record<string, number>) => {
+    for (const [parameter, value] of Object.entries(values)) {
+      dsp.setParamValue('/webchordus-nocturne/' + parameter, value);
+    }
+  };
+  function render(blocks: number) {
+    const samples = new Float32Array(blocks * blockSize);
+    for (let block = 0; block < blocks; block++) {
+      dsp.compute([], output);
+      assert.ok(output[0].every(Number.isFinite));
+      samples.set(output[0], block * blockSize);
+    }
+    return samples;
+  }
+  function hit(frequency: number, spread: number, bloom: number) {
+    set({ frequency0: frequency, level0: 1, stamp0: ++stamp, gate0: 1, attack0: .32,
+      decay0: .36, sustain0: .75, release0: 1.5, spread0: spread, bloom0: bloom });
+    return render(114);
+  }
+  const center = hit(880, 0, 1).slice(10000, 43000);
+  const wide = hit(880, 1, 1).slice(10000, 43000);
+  const top = 880 * 2 ** (22 / 1200);
+  assert.ok(spectralPower(wide, 880) > 0.06 * spectralPower(center, 880), 'There is a central saw');
+  assert.ok(spectralPower(wide, top) > 10 * spectralPower(center, top), 'Spread adds detuned partials');
+
+  const late = hit(440, 0, 1);
+  const early = hit(440, 0, 0);
+  const sidebands = (samples: Float32Array) =>
+    (spectralPower(samples, 440 - 5.1) + spectralPower(samples, 440 + 5.1)) / spectralPower(samples, 440);
+  assert.ok(sidebands(early.slice(1600, 17600)) < .3, 'Vibrato waits through Attack');
+  assert.ok(sidebands(early.slice(38000, 57500)) > 5 * sidebands(late.slice(38000, 57500)), 'Bloom shifts the onset of vibrato');
+  set({ gate0: 0 });
+  const release = render(150);
+  assert.ok(rms(release.slice(14000, 22000)) > .005, 'The held voice releases gradually');
+  assert.equal(rms(release.slice(-2048)), 0);
+});
+
 test('Shimmer layers the upper octave and remains bounded at maximum feedback', async () => {
   const [clean, shimmer] = await Promise.all([compile('shimmer'), compile('shimmer')]);
   const input = [new Float32Array(blockSize), new Float32Array(blockSize)];

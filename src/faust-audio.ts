@@ -9,7 +9,10 @@ const classic = [...shared, 'harp', 'waveform'] as const;
 const harpsichord = [...shared.filter(parameter => parameter !== 'vibrato'), 'octaveRegister', 'pluck'] as const;
 const vintagePoly = [...shared.filter(parameter => parameter !== 'vibrato'), 'pwm', 'sub'] as const;
 const dubResonator = [...shared.filter(parameter => parameter !== 'vibrato'), 'strike', 'damp', 'ring'] as const;
-const voiceParameters = { dsp: classic, guitar: shared, harpsichord, 'vintage-poly': vintagePoly, 'dub-resonator': dubResonator };
+const nocturne = [...shared.filter(parameter => parameter !== 'vibrato'), 'spread', 'bloom', 'tone'] as const;
+const voiceParameters = {
+  dsp: classic, guitar: shared, harpsichord, 'vintage-poly': vintagePoly, 'dub-resonator': dubResonator, nocturne,
+};
 type Parameter = (typeof voiceParameters)[keyof typeof voiceParameters][number];
 export type VoiceParameters = Partial<Record<Parameter, number>>;
 type VoiceFactory = (context: AudioContext, outputs: readonly GainNode[]) => Promise<FaustVoiceControls[]>;

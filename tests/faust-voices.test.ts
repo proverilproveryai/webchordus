@@ -8,7 +8,7 @@ import type { NoteEvent } from '../src/instrument.ts';
 
 const attack = (voice: string, note = 60): Extract<NoteEvent, { type: 'noteOn' }> =>
   ({ type: 'noteOn', window: 'upper', voice, note, velocity: 90, timbre: 'harp' });
-const shape = voiceShape(createPatch());
+const shape = voiceShape(createPatch(), 'upper');
 
 function fixture(blockDuration = 0) {
   const writes: Array<{ voice: number; values: VoiceParameters; at: number }> = [];
@@ -97,18 +97,34 @@ test('short taps and arpeggiator gates complete attack and decay for every model
   for (const model of MODELS) {
     const patch = createPatch();
     patch.model = model;
-    const voice = voiceShape(patch);
+    const chord = voiceShape(patch, 'upper');
+    const pluck = voiceShape(patch, 'lower');
     const { bank, writes, cuts } = fixture();
-    bank.attack(attack('tap'), 1, 0, voice);
+    bank.attack(attack('tap'), 1, 0, chord);
     bank.releaseHeld('tap', 1.001);
-    bank.attack(attack('tap'), 1.002, 0, voice);
-    bank.releaseHeld('tap', 1.5);
-    bank.schedule(attack('arp'), 2, 2.02, 2.025, voice);
+    bank.attack(attack('tap'), 1.002, 0, chord);
+    bank.releaseHeld('tap', 1.9);
+    bank.schedule(attack('arp'), 2, 2.02, 2.025, pluck);
     assert.deepEqual(writes.filter(write => write.values.gate === 0).map(write => write.at),
-      [1 + voice.minimum, 1.5, 2.02 + voice.minimum]);
+      [1 + chord.minimum, 1.9, 2.02 + pluck.minimum]);
     const attacks = writes.filter(write => write.values.gate === 1);
     assert.notEqual(attacks[0].voice, attacks[1].voice, 'Repeating a tap leaves its previous envelope intact');
-    assert.equal(writes[2].at, 1 + voice.minimum + voice.tail);
+    assert.equal(writes[2].at, 1 + chord.minimum + chord.tail);
+    assert.ok(chord.tail >= .85 && pluck.tail <= .11);
     assert.deepEqual(cuts, []);
   }
+});
+
+test('the same channel can keep independent envelopes for both parts and each model', () => {
+  const patch = createPatch();
+  patch.model = 'nocturne';
+  const playing = voiceShape(patch, 'upper');
+  patch.envelopes.upper.nocturne.release = 1220;
+  patch.envelopes.lower.nocturne.release = 85;
+  assert.equal(playing.tail, 1.5);
+  assert.equal(voiceShape(patch, 'upper').tail, 1.22);
+  assert.equal(voiceShape(patch, 'lower').tail, .085);
+  patch.model = 'classic';
+  assert.equal(voiceShape(patch, 'upper').tail, .85);
+  assert.equal(voiceShape(createPatch(), 'lower').tail, .11);
 });

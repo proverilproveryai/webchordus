@@ -37,17 +37,22 @@ export function mountPlayingWindow(
   const instrument = new Instrument(slot, shared);
   const picker = arp ? setupModulePicker(host, slot, select) : undefined;
   let closeParameters = () => {};
-  if (!picker) {
+  const production = document.documentElement.hasAttribute('data-production');
+  const toolbar = document.createElement('div');
+  toolbar.className = 'module-toolbar';
+  const pickerHost = main.querySelector('.module-picker')!;
+  if (picker) toolbar.append(pickerHost);
+  else {
+    pickerHost.remove();
+  }
+  if (!picker && !production) {
     const caption = document.createElement('span');
     caption.className = 'module-name';
     caption.textContent = 'Аккорды';
-    host.querySelector('.module-picker')!.replaceWith(caption);
+    toolbar.append(caption);
   }
-  const toolbar = document.createElement('div');
-  toolbar.className = 'module-toolbar';
-  toolbar.append(main.firstElementChild!);
   main.prepend(toolbar);
-  if (document.documentElement.hasAttribute('data-production')) {
+  if (production) {
     const parameters = document.createElement('button');
     parameters.className = 'module-parameters';
     parameters.type = 'button';

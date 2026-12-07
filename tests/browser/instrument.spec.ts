@@ -170,11 +170,15 @@ test('compact landscape instrument switches modules without scrolling the page o
 });
 
 async function splitLayout(page: Page) {
-  const [chords, editor, lower] = await page.evaluate(() =>
-    ['#panel-chords', '.editor-pane', '#lower-window'].map(selector => {
+  const [chords, editor, lower, title, tabs] = await page.evaluate(() =>
+    ['#panel-chords', '.editor-pane', '#lower-window', '#chords-heading', '.sections'].map(selector => {
       const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
       return { x, y, width, height };
     }));
+  expect(Math.abs(title.y - tabs.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(title.height - tabs.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(title.x + title.width - tabs.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(title.y + title.height - chords.y)).toBeLessThanOrEqual(1);
   expect(Math.abs(chords.width - editor.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(chords.y - editor.y)).toBeLessThanOrEqual(1);
   expect(chords.x + chords.width).toBeLessThanOrEqual(editor.x + 1);
@@ -320,9 +324,11 @@ test('Max web assets serve Atlas and reconnect approved phones', async ({ page }
     const fontResponse = await page.request.get(new URL(font, url).href);
     expect(fontResponse.headers()['content-type']).toBe('font/woff2');
     expect((await fontResponse.body()).subarray(0, 4).toString()).toBe('wOF2');
-    const dub = await page.request.get(new URL('faust/dub-resonator-module.wasm', url).href);
-    expect(dub.headers()['content-type']).toBe('application/wasm');
-    expect((await dub.body()).subarray(0, 4)).toEqual(Buffer.from([0, 97, 115, 109]));
+    for (const model of ['dub-resonator', 'nocturne']) {
+      const asset = await page.request.get(new URL('faust/' + model + '-module.wasm', url).href);
+      expect(asset.headers()['content-type']).toBe('application/wasm');
+      expect((await asset.body()).subarray(0, 4)).toEqual(Buffer.from([0, 97, 115, 109]));
+    }
     await receiver.close();
     await expect(page.locator('#live-warning')).toBeVisible();
     receiver = await startReceiver({ ...options, port: Number(url.port) });
@@ -423,31 +429,105 @@ test('Vintage Poly loads and retains separate modulation controls on A and B', a
   }
 });
 
+async function soundMeter(page: Page, fallback: boolean) {
+  await page.addInitScript(useFallback => {
+    if (useFallback) Object.defineProperty(AudioContext.prototype, 'audioWorklet', { get: () => undefined });
+    const meter = { peak: 0, recent: 0 };
+    Object.assign(window, { soundMeter: meter });
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (this: AudioNode, destination: AudioNode | AudioParam, ...args: unknown[]) {
+      if (destination instanceof AudioDestinationNode && this instanceof WaveShaperNode) {
+        const analyser = this.context.createAnalyser();
+        analyser.fftSize = 1024;
+        connect.call(this, analyser);
+        const samples = new Float32Array(analyser.fftSize);
+        function measure() {
+          analyser.getFloatTimeDomainData(samples);
+          meter.recent = Math.max(...samples.map(Math.abs));
+          meter.peak = Math.max(meter.peak, meter.recent);
+          requestAnimationFrame(measure);
+        }
+        measure();
+      }
+      return Reflect.apply(connect, this, [destination, ...args]);
+    } as typeof connect;
+  }, fallback);
+  return {
+    reset: () => page.evaluate(() => { (window as any).soundMeter.peak = 0; }),
+    read: (key: 'peak' | 'recent') => page.evaluate(channel => (window as any).soundMeter[channel] as number, key),
+  };
+}
+
 for (const fallback of [false, true]) {
+  test('Nocturne uses both profiles on one channel through ' + (fallback ? 'ScriptProcessor' : 'AudioWorklet'),
+    async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium');
+      const meter = await soundMeter(page, fallback);
+      await open(page);
+      await page.locator('#tab-routing').click();
+      await page.locator('#lower-synth').selectOption('A');
+      await page.locator('#tab-synths').click();
+
+      const a = page.locator('#synth-A-editor');
+      const b = page.locator('#synth-B-editor');
+      const model = a.getByRole('combobox', { name: 'Инструмент A' });
+      const release = a.getByRole('slider', { name: 'R', exact: true });
+      const chords = a.getByRole('button', { name: 'Аккорды', exact: true });
+      const pluck = a.getByRole('button', { name: 'Щипок', exact: true });
+      await model.selectOption('nocturne');
+      await expect(a.getByRole('slider', { name: 'Spread' })).toHaveValue('48');
+      await expect(chords).toHaveAttribute('aria-pressed', 'true');
+      await expect(release).toHaveValue('1500');
+      await release.fill('1360');
+      await pluck.click();
+      await expect(release).toHaveValue('100');
+      await release.fill('170');
+      await release.locator('..').dblclick();
+      await expect(release).toHaveValue('100');
+      await model.selectOption('classic');
+      await expect(release).toHaveValue('110');
+      await model.selectOption('nocturne');
+      await expect(release).toHaveValue('100');
+      await editorChannel(page, 'B').click();
+      await expect(b.getByRole('button', { name: 'Щипок', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await b.getByRole('combobox', { name: 'Инструмент B' }).selectOption('nocturne');
+      await expect(b.getByRole('slider', { name: 'R', exact: true })).toHaveValue('100');
+      await editorChannel(page, 'A').click();
+      await chords.click();
+      await expect(release).toHaveValue('1360');
+
+      await page.locator('#audio').click();
+      await expect(page.locator('#audio')).toHaveText('Звук включён');
+      const major = (await page.getByRole('button', { name: 'C', exact: true }).boundingBox())!;
+      await page.mouse.move(major.x + major.width / 2, major.y + major.height / 2);
+      await page.mouse.down();
+      await page.getByRole('button', { name: 'C7', exact: true }).press('Space');
+      await expect(page.locator('.graphic-chord')).toHaveText('Cmaj7');
+      await expect.poll(() => meter.read('recent')).toBeGreaterThan(.015);
+      await page.mouse.up();
+      await pluck.click();
+      await expect.poll(() => meter.read('recent')).toBeGreaterThan(.005);
+      await expect.poll(() => meter.read('recent')).toBeLessThan(.0001);
+
+      await chords.click();
+      await meter.reset();
+      await page.locator('#lower-window .string').first().click();
+      await expect.poll(() => meter.read('peak')).toBeGreaterThan(.003);
+      await expect.poll(() => meter.read('recent'), { timeout: 650 }).toBeLessThan(.0001);
+
+      await page.locator('#lower-window .module-choice').click();
+      await page.locator('#lower-module-options [data-kind="arp"]').click();
+      await meter.reset();
+      await page.locator('#lower-window .arp-toggle').click();
+      await page.locator('#transport-toggle').click();
+      await expect.poll(() => meter.read('peak')).toBeGreaterThan(.003);
+      await page.locator('#transport-toggle').click();
+      await expect.poll(() => meter.read('recent'), { timeout: 1200 }).toBeLessThan(.0001);
+    });
+
   test('Dub Resonator plays through ' + (fallback ? 'ScriptProcessor' : 'AudioWorklet'), async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium');
-    await page.addInitScript(useFallback => {
-      if (useFallback) Object.defineProperty(AudioContext.prototype, 'audioWorklet', { get: () => undefined });
-      const meter = { peak: 0, recent: 0 };
-      Object.assign(window, { dubMeter: meter });
-      const connect = AudioNode.prototype.connect;
-      AudioNode.prototype.connect = function (this: AudioNode, destination: AudioNode | AudioParam, ...args: unknown[]) {
-        if (destination instanceof AudioDestinationNode && this instanceof WaveShaperNode) {
-          const analyser = this.context.createAnalyser();
-          analyser.fftSize = 1024;
-          connect.call(this, analyser);
-          const samples = new Float32Array(analyser.fftSize);
-          function measure() {
-            analyser.getFloatTimeDomainData(samples);
-            meter.recent = Math.max(...samples.map(Math.abs));
-            meter.peak = Math.max(meter.peak, meter.recent);
-            requestAnimationFrame(measure);
-          }
-          measure();
-        }
-        return Reflect.apply(connect, this, [destination, ...args]);
-      } as typeof connect;
-    }, fallback);
+    const { reset: resetMeter, read: meter } = await soundMeter(page, fallback);
     await open(page);
     await page.locator('#tab-synths').click();
     const a = page.locator('#synth-A-editor');
@@ -470,8 +550,6 @@ for (const fallback of [false, true]) {
     await editorChannel(page, 'A').click();
     await expect(ringA).toHaveValue('82');
 
-    const resetMeter = () => page.evaluate(() => { (window as any).dubMeter.peak = 0; });
-    const meter = (key: 'peak' | 'recent') => page.evaluate(channel => (window as any).dubMeter[channel] as number, key);
     await resetMeter();
     const minor = (await page.getByRole('button', { name: 'Dm', exact: true }).boundingBox())!;
     await page.mouse.move(minor.x + minor.width / 2, minor.y + minor.height / 2);

@@ -25,8 +25,8 @@ export function mountSoundSettings(synth: Synth, refreshArpSound: () => void): v
     element(window + '-volume').append(control.element);
   }
   for (const slot of SYNTH_SLOTS) {
-    mountSynthEditor(element('synth-' + slot + '-editor'), synth, slot, () => {
-      if (synth.getRoute('lower') === slot) refreshArpSound();
+    mountSynthEditor(element('synth-' + slot + '-editor'), synth, slot, part => {
+      if (part !== 'upper' && synth.getRoute('lower') === slot) refreshArpSound();
     });
     const control = createKnob(
       { label: 'Выход ' + slot, reset: DEFAULT_OUTPUT_LEVEL * 100, min: 0, max: 100, format: percent }, Math.round(synth.getOutputLevel(slot) * 100),

@@ -1,11 +1,14 @@
 import type { Synth } from './audio.ts';
+import { PLAYING_WINDOWS, type PlayingWindow } from './instrument.ts';
 import { createKnob, renderKnobs } from './module-knobs.ts';
-import { MODELS, SYNTH_ENVELOPES, SYNTH_MODULATION, isAdditionalModel, type Envelope, type SynthModel, type SynthSlot } from './synth-patch.ts';
+import { MODELS, SYNTH_MODULATION, defaultEnvelope, isAdditionalModel, type Envelope, type SynthModel, type SynthSlot } from './synth-patch.ts';
 
 const names = {
   classic: 'Классика', sine: 'Синус', triangle: 'Треугольник', guitar: 'Электрогитара',
   harpsichord: 'Клавесин', 'vintage-poly': 'Vintage Poly', 'dub-resonator': 'Dub Resonator',
+  nocturne: 'Nocturne',
 };
+const profileNames = { upper: 'Аккорды', lower: 'Щипок' } as const;
 export const percent = (value: number) => value + '%';
 const time = (milliseconds: number) => milliseconds < 1000 ? milliseconds + ' мс' : milliseconds / 1000 + ' с';
 
@@ -16,14 +19,13 @@ const envelopeControls = [
   { key: 'release', label: 'R', min: 1, max: 3000, format: time },
 ] as const;
 
-function drawEnvelope(canvas: HTMLCanvasElement, synth: Synth, slot: SynthSlot, settings: Envelope,
+function drawEnvelope(canvas: HTMLCanvasElement, settings: Envelope, trace: ReturnType<Synth['envelopeTrace']>,
   colors: { axis: string; trace: string; active: string }): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const { width, height } = canvas;
   const bottom = height - 12;
   const top = 12;
-  const trace = synth.envelopeTrace(slot);
   const weights = [settings.attack, settings.decay, settings.release].map(value => Math.sqrt(value) + 10);
   const scale = (width - 24) * 0.8 / weights.reduce((sum, weight) => sum + weight, 0);
   const sustainLength = (width - 24) * 0.2;
@@ -67,8 +69,10 @@ function drawEnvelope(canvas: HTMLCanvasElement, synth: Synth, slot: SynthSlot, 
   }
 }
 
-export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlot, modelChanged: () => void): void {
+export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlot,
+  soundChanged: (part?: PlayingWindow) => void): void {
   const patch = synth.patches[slot];
+  let profile: PlayingWindow = slot === 'A' ? 'upper' : 'lower';
   const heading = document.createElement('div');
   heading.className = 'synth-heading';
   const name = document.createElement('h2');
@@ -77,14 +81,29 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
     label: 'Pitch', reset: 0, min: -12, max: 12, format: value => (value > 0 ? '+' : '') + value + ' пт',
   }, patch.pitch, value => synth.setPitch(slot, value));
   pitch.element.querySelector('input')!.setAttribute('aria-label', 'Pitch ' + slot + ' (полутоны)');
-  heading.append(name, pitch.element);
+  const profiles = document.createElement('div');
+  profiles.className = 'segments envelope-profiles';
+  profiles.setAttribute('role', 'group');
+  profiles.setAttribute('aria-label', 'Профиль ADSR');
+  const profileButtons = PLAYING_WINDOWS.map(part => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = profileNames[part];
+    button.addEventListener('click', () => {
+      if (profile === part) return;
+      profile = part;
+      refreshEnvelope();
+    });
+    profiles.append(button);
+    return button;
+  });
+  heading.append(name, profiles, pitch.element);
 
   const canvas = document.createElement('canvas');
   canvas.className = 'envelope-graph';
   canvas.width = 520;
   canvas.height = 96;
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', 'Огибающая ADSR ' + slot);
   const envelope = document.createElement('div');
   envelope.className = 'direct-knobs envelope-knobs';
 
@@ -114,13 +133,14 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
     trace: style.getPropertyValue('--instrument-graph-trace').trim() || '#f4ab79',
     active: style.getPropertyValue('--instrument-graph-active').trim() || '#fff2e2',
   };
-  const draw = () => drawEnvelope(canvas, synth, slot, patch.envelopes[patch.model], colors);
+  const draw = (trace = synth.envelopeTrace(slot, profile)) =>
+    drawEnvelope(canvas, patch.envelopes[profile][patch.model], trace, colors);
   let animation = 0;
   let hadTrace = false;
   function paint(): void {
-    const active = Boolean(synth.envelopeTrace(slot));
-    if (active || hadTrace) draw();
-    hadTrace = active;
+    const trace = synth.envelopeTrace(slot, profile);
+    if (trace || hadTrace) draw(trace);
+    hadTrace = Boolean(trace);
     animation = requestAnimationFrame(paint);
   }
   const visibility = new IntersectionObserver(([entry]) => {
@@ -134,14 +154,28 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
 
   let cancelEnvelopeDrag = () => {};
   let cancelModulationDrag = () => {};
+  function refreshEnvelope(): void {
+    cancelEnvelopeDrag();
+    const part = profile;
+    const model = patch.model;
+    const defaults = defaultEnvelope(model, part);
+    profileButtons.forEach((button, index) => button.setAttribute('aria-pressed', String(PLAYING_WINDOWS[index] === part)));
+    canvas.setAttribute('aria-label', 'Огибающая ADSR ' + slot + ' · ' + profileNames[part]);
+    cancelEnvelopeDrag = renderKnobs(envelope, patch.envelopes[part][model],
+      envelopeControls.map(spec => ({ ...spec, reset: defaults[spec.key] })), () => {
+        soundChanged(part);
+        draw();
+      });
+    draw();
+  }
+
   function refresh(): void {
     model.value = patch.model;
-    cancelEnvelopeDrag();
     cancelModulationDrag();
     const current = patch.model;
-    modulation.classList.toggle('three-knobs', current === 'vintage-poly' || current === 'dub-resonator');
-    cancelEnvelopeDrag = renderKnobs(envelope, patch.envelopes[current],
-      envelopeControls.map(spec => ({ ...spec, reset: SYNTH_ENVELOPES[current][spec.key] })), draw);
+    modulation.classList.toggle('three-knobs',
+      current === 'vintage-poly' || current === 'dub-resonator' || current === 'nocturne');
+    refreshEnvelope();
     const vibrato = { key: 'vibrato', label: 'Vibrato', reset: 0, min: 0, max: 100, format: percent } as const;
     const update = () => synth.updateModulation(slot);
     switch (current) {
@@ -173,11 +207,19 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
         ], update);
         break;
       }
+      case 'nocturne': {
+        const defaults = SYNTH_MODULATION[current];
+        cancelModulationDrag = renderKnobs(modulation, patch.modulation[current], [
+          { key: 'spread', label: 'Spread', reset: defaults.spread, min: 0, max: 100, format: percent },
+          { key: 'bloom', label: 'Bloom', reset: defaults.bloom, min: 0, max: 100, format: percent },
+          { key: 'tone', label: 'Tone', reset: defaults.tone, min: 0, max: 100, format: percent },
+        ], update);
+        break;
+      }
       default:
         cancelModulationDrag = renderKnobs(modulation, patch.modulation[current],
           [vibrato, { key: 'chorus', label: 'Chorus', reset: 0, min: 0, max: 100, format: percent }], update);
     }
-    draw();
   }
 
   model.addEventListener('change', async () => {
@@ -186,7 +228,7 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
     message.textContent = isAdditionalModel(next) ? names[next] + ' загружается…' : '';
     try {
       await synth.selectModel(slot, next);
-      modelChanged();
+      soundChanged();
       message.textContent = '';
     } catch {
       message.textContent = 'Не удалось загрузить тембр «' + names[next] + '». Попробуйте выбрать его ещё раз.';

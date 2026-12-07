@@ -12,7 +12,7 @@ try {
   await mkdir(output, { recursive: true });
   for (const [source, prefix] of [
     ['minichord', 'dsp'], ['guitar', 'guitar'], ['harpsichord', 'harpsichord'], ['vintage-poly', 'vintage-poly'],
-    ['dub-resonator', 'dub-resonator'],
+    ['dub-resonator', 'dub-resonator'], ['nocturne', 'nocturne'],
     ['delay', 'delay'], ['reverb', 'reverb'], ['shimmer', 'shimmer'],
   ]) {
     const target = join(temporary, source);
