@@ -4,7 +4,7 @@ import { MODELS, SYNTH_ENVELOPES, SYNTH_MODULATION, isAdditionalModel, type Enve
 
 const names = {
   classic: 'Классика', sine: 'Синус', triangle: 'Треугольник', guitar: 'Электрогитара',
-  harpsichord: 'Клавесин', 'vintage-poly': 'Vintage Poly',
+  harpsichord: 'Клавесин', 'vintage-poly': 'Vintage Poly', 'dub-resonator': 'Dub Resonator',
 };
 export const percent = (value: number) => value + '%';
 const time = (milliseconds: number) => milliseconds < 1000 ? milliseconds + ' мс' : milliseconds / 1000 + ' с';
@@ -139,7 +139,7 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
     cancelEnvelopeDrag();
     cancelModulationDrag();
     const current = patch.model;
-    modulation.classList.toggle('vintage-modulation', current === 'vintage-poly');
+    modulation.classList.toggle('three-knobs', current === 'vintage-poly' || current === 'dub-resonator');
     cancelEnvelopeDrag = renderKnobs(envelope, patch.envelopes[current],
       envelopeControls.map(spec => ({ ...spec, reset: SYNTH_ENVELOPES[current][spec.key] })), draw);
     const vibrato = { key: 'vibrato', label: 'Vibrato', reset: 0, min: 0, max: 100, format: percent } as const;
@@ -161,6 +161,15 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
           { key: 'pwm', label: 'PWM', reset: defaults.pwm, min: 0, max: 100, format: percent },
           { key: 'sub', label: 'Sub', reset: defaults.sub, min: 0, max: 100, format: percent },
           { key: 'chorus', label: 'Chorus', reset: defaults.chorus, min: 0, max: 100, format: percent },
+        ], update);
+        break;
+      }
+      case 'dub-resonator': {
+        const defaults = SYNTH_MODULATION[current];
+        cancelModulationDrag = renderKnobs(modulation, patch.modulation[current], [
+          { key: 'strike', label: 'Strike', reset: defaults.strike, min: 0, max: 100, format: percent },
+          { key: 'damp', label: 'Damp', reset: defaults.damp, min: 0, max: 100, format: percent },
+          { key: 'ring', label: 'Ring', reset: defaults.ring, min: 0, max: 100, format: percent },
         ], update);
         break;
       }

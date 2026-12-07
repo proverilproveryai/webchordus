@@ -366,7 +366,7 @@ a:focus-visible { outline: 2px solid #fff2e2; outline-offset: 2px; }
 .envelope-knobs .knob-value { text-align: center; overflow-wrap: anywhere; }
 .envelope-graph { width: 100%; height: 3.8rem; background: #281e2b; border-radius: .45rem; }
 .direct-knobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem; }
-.vintage-modulation { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.direct-knobs.three-knobs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .envelope-knobs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .direct-knobs.single-knob { grid-template-columns: minmax(5.5rem, max-content); }
 .direct-knobs .knob { justify-items: center; }

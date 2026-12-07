@@ -34,15 +34,36 @@ export function mountSoundSettings(synth: Synth, refreshArpSound: () => void): v
     );
     element('synth-output-knobs').append(control.element);
   }
-  mountEffects(synth);
+  const setEffectChannel = mountEffects(synth);
+  const channel = document.getElementById('editor-channel');
+  if (channel) {
+    const buttons = SYNTH_SLOTS.map(slot => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = slot;
+      button.setAttribute('aria-label', 'Канал ' + slot);
+      button.addEventListener('click', () => selectChannel(slot));
+      channel.append(button);
+      return button;
+    });
+    function selectChannel(active: SynthSlot): void {
+      SYNTH_SLOTS.forEach((slot, index) => {
+        const selected = slot === active;
+        buttons[index].setAttribute('aria-pressed', String(selected));
+        element('synth-' + slot + '-editor').closest('fieldset')!.hidden = !selected;
+      });
+      setEffectChannel(active);
+    }
+    selectChannel('A');
+  }
 }
 
-function mountEffects(synth: Synth): void {
+function mountEffects(synth: Synth): (channel: SynthSlot) => void {
   let slot: SynthSlot = 'A';
   const sections = ['filter', ...INSERT_SLOTS, 'ambience'] as const;
   const tabs = sections.map(section => element<HTMLButtonElement>('tab-fx-' + section));
   const panels = sections.map(section => element('fx-' + section));
-  const channel = element<HTMLSelectElement>('fx-channel');
+  const channel = document.querySelector<HTMLSelectElement>('#fx-channel');
   const syncFilter = mountFilterEditor(element('fx-filter-knobs'), () => synth.effects.settings[slot].filter,
     () => synth.effects.update(slot, 'filter'), () => synth.effects.sampleRate);
   const division = element<HTMLSelectElement>('delay-division');
@@ -179,11 +200,15 @@ function mountEffects(synth: Synth): void {
     });
   });
 
-  channel.addEventListener('change', () => {
-    slot = channel.value as SynthSlot;
+  function selectChannel(next: SynthSlot): void {
+    if (next === slot) return;
+    slot = next;
     showChannel();
-  });
+  }
+
+  channel?.addEventListener('change', () => selectChannel(channel.value as SynthSlot));
   showChannel();
+  return selectChannel;
 }
 
 function mountInsertKnobs(host: HTMLElement, settings: InsertSettings, update: () => void): () => void {

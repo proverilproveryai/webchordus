@@ -281,6 +281,73 @@ test('harpsichord registers, pick position and release change the rendered strin
   assert.ok(rms(tail.slice(-512)) < .00001, 'The release becomes quiet');
 });
 
+test('Dub Resonator plays in tune, retriggers and shapes the attack and ringing independently', async () => {
+  const dsp = await compile('dub-resonator');
+  const output = [new Float32Array(blockSize)];
+  const set = (values: Record<string, number>) => {
+    for (const [parameter, value] of Object.entries(values)) {
+      dsp.setParamValue('/webchordus-dub-resonator/' + parameter, value);
+    }
+  };
+  function render(blocks: number) {
+    const samples = new Float32Array(blocks * blockSize);
+    for (let block = 0; block < blocks; block++) {
+      dsp.compute([], output);
+      assert.ok(output[0].every(Number.isFinite));
+      samples.set(output[0], block * blockSize);
+    }
+    return samples;
+  }
+  let stamp = 0;
+  function hit(frequency: number, controls: Record<string, number> = {}) {
+    set({ frequency0: frequency, level0: 1, stamp0: ++stamp, gate0: 1, strike0: .35, damp0: .45, ring0: 1,
+      attack0: .008, decay0: .165, sustain0: .62, release0: .42, ...controls });
+    return render(24);
+  }
+  function inTune(samples: Float32Array, target: number) {
+    let peak = { cents: 0, power: 0 };
+    for (let cents = -80; cents <= 80; cents += 2) {
+      const power = spectralPower(samples, target * 2 ** (cents / 1200));
+      if (power > peak.power) peak = { cents, power };
+    }
+    assert.ok(Math.abs(peak.cents) <= 8, 'Pitch error at ' + target.toFixed(1) + ' Hz: ' + peak.cents + ' cents');
+  }
+  const low = hit(110);
+  inTune(low.slice(2048), 110);
+  assert.ok(rms(low.slice(2048)) > .002);
+  const high = hit(440);
+  inTune(high.slice(2048), 440);
+  const repeated = hit(440);
+  assert.ok(rms(repeated.slice(512, 2048)) > .6 * rms(high.slice(512, 2048)), 'A held gate can retrigger');
+  set({ pitch: 12 });
+  inTune(render(24).slice(4096), 880);
+  set({ bend: 1 });
+  inTune(render(24).slice(4096), 880 * 2 ** (1 / 12));
+
+  set({ pitch: 0, bend: 0 });
+  render(12);
+  const bright = hit(220, { damp0: 0 });
+  const muted = hit(220, { damp0: 1 });
+  const overtones = (samples: Float32Array) =>
+    [4, 5, 6, 7].reduce((power, partial) => power + spectralPower(samples, 220 * partial), 0);
+  assert.ok(overtones(bright.slice(5000)) > 2 * overtones(muted.slice(5000)), 'Damp absorbs upper partials');
+  const impact = (samples: Float32Array) => overtones(samples.slice(0, 1024));
+  assert.ok(impact(hit(220, { strike0: 1 })) > 1.15 * impact(hit(220, { strike0: 0 })), 'Strike changes the attack');
+  assert.ok(rms(hit(220, { level0: 1.4 })) > 3 * rms(hit(220, { level0: .35 })), 'Velocity shapes the excitation');
+  const long = hit(220);
+  const short = hit(220, { ring0: 0 });
+  assert.ok(rms(long.slice(-2048)) > 3 * rms(short.slice(-2048)), 'Ring sets the length of the resonance');
+
+  hit(220);
+  const decay = render(240);
+  assert.ok(rms(decay.slice(-2048)) < rms(decay.slice(0, 2048)) * .04, 'Maximum feedback still decays');
+  hit(220);
+  set({ gate0: 0 });
+  const tail = render(48);
+  assert.ok(rms(tail.slice(0, 2048)) > .001, 'Release stays audible');
+  assert.ok(rms(tail.slice(-2048)) < .00001, 'The release becomes quiet');
+});
+
 test('Shimmer layers the upper octave and remains bounded at maximum feedback', async () => {
   const [clean, shimmer] = await Promise.all([compile('shimmer'), compile('shimmer')]);
   const input = [new Float32Array(blockSize), new Float32Array(blockSize)];

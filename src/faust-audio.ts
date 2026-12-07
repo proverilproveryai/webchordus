@@ -1,4 +1,5 @@
 import type { FaustMonoAudioWorkletNode, FaustMonoScriptProcessorNode } from '@grame/faustwasm';
+import type { AdditionalModel } from './synth-patch.ts';
 
 export const FAUST_VOICES = 16;
 export const FAUST_BLOCK_SIZE = 512;
@@ -7,7 +8,9 @@ const shared = ['frequency', 'level', 'stamp', 'gate', 'cut', 'attack', 'decay',
 const classic = [...shared, 'harp', 'waveform'] as const;
 const harpsichord = [...shared.filter(parameter => parameter !== 'vibrato'), 'octaveRegister', 'pluck'] as const;
 const vintagePoly = [...shared.filter(parameter => parameter !== 'vibrato'), 'pwm', 'sub'] as const;
-type Parameter = (typeof classic)[number] | (typeof harpsichord)[number] | (typeof vintagePoly)[number];
+const dubResonator = [...shared.filter(parameter => parameter !== 'vibrato'), 'strike', 'damp', 'ring'] as const;
+const voiceParameters = { dsp: classic, guitar: shared, harpsichord, 'vintage-poly': vintagePoly, 'dub-resonator': dubResonator };
+type Parameter = (typeof voiceParameters)[keyof typeof voiceParameters][number];
 export type VoiceParameters = Partial<Record<Parameter, number>>;
 type VoiceFactory = (context: AudioContext, outputs: readonly GainNode[]) => Promise<FaustVoiceControls[]>;
 const path = (name: string, parameter: Parameter, voice: number) => '/' + name + '/' + parameter + voice;
@@ -95,7 +98,7 @@ function workletControls(
   };
 }
 
-type VoiceModel = 'dsp' | 'guitar' | 'harpsichord' | 'vintage-poly';
+type VoiceModel = 'dsp' | AdditionalModel;
 type EffectName = 'delay' | 'reverb' | 'shimmer';
 
 async function loadFaust(prefix: VoiceModel | EffectName) {
@@ -127,7 +130,7 @@ export async function connectFaust(
 export async function loadVoiceFactory(model: VoiceModel): Promise<VoiceFactory> {
   const { generator, factory } = await loadFaust(model);
   const name = model === 'dsp' ? 'minichord' : 'webchordus-' + model;
-  const parameters = { dsp: classic, guitar: shared, harpsichord, 'vintage-poly': vintagePoly }[model];
+  const parameters = voiceParameters[model];
   return async (context, outputs) => {
     const nodes: (FaustMonoAudioWorkletNode | FaustMonoScriptProcessorNode)[] = [];
     try {

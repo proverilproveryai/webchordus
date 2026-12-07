@@ -1,6 +1,6 @@
 import type { VoiceParameters } from './faust-audio.ts';
 
-export const ADDITIONAL_MODELS = ['guitar', 'harpsichord', 'vintage-poly'] as const;
+export const ADDITIONAL_MODELS = ['guitar', 'harpsichord', 'vintage-poly', 'dub-resonator'] as const;
 export const MODELS = ['classic', 'sine', 'triangle', ...ADDITIONAL_MODELS] as const;
 export type SynthModel = (typeof MODELS)[number];
 export type AdditionalModel = (typeof ADDITIONAL_MODELS)[number];
@@ -19,6 +19,7 @@ export const SYNTH_ENVELOPES = {
   guitar: { attack: 7, decay: 220, sustain: 38, release: 500 },
   harpsichord: { attack: 3, decay: 280, sustain: 18, release: 110 },
   'vintage-poly': { attack: 32, decay: 260, sustain: 70, release: 430 },
+  'dub-resonator': { attack: 8, decay: 165, sustain: 62, release: 420 },
 } satisfies Record<SynthModel, Envelope>;
 
 export const SYNTH_MODULATION = {
@@ -28,6 +29,7 @@ export const SYNTH_MODULATION = {
   guitar: { vibrato: 0, drive: 60 },
   harpsichord: { octaveRegister: 30, pluck: 45 },
   'vintage-poly': { pwm: 40, sub: 22, chorus: 45 },
+  'dub-resonator': { strike: 35, damp: 45, ring: 42 },
 };
 
 export function createPatch() {
@@ -60,6 +62,11 @@ export function voiceShape(patch: SynthPatch): VoiceShape {
     case 'vintage-poly':
       tone = { pwm: modulation[model].pwm / 100, sub: modulation[model].sub / 100 };
       break;
+    case 'dub-resonator': {
+      const { strike, damp, ring } = modulation[model];
+      tone = { strike: strike / 100, damp: damp / 100, ring: ring / 100 };
+      break;
+    }
     default:
       tone = { vibrato: modulation[model].vibrato / 100 };
   }

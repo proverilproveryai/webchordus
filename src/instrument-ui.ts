@@ -17,7 +17,7 @@ function element<T extends HTMLElement>(id: string): T {
 
 export function mountInstrument(suspendOnBlur: boolean, observer?: (event: PerformanceEvent) => void): {
   silence: () => void;
-  openChords: () => void;
+  openDefaultSection: () => void;
 } {
   const audioButton = element<HTMLButtonElement>('audio');
   const application = audioButton.closest<HTMLElement>('.instrument')!;
@@ -38,7 +38,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
         settings.append(liveCard);
         settings.hidden = false;
         liveStart.hidden = true;
-        openChords();
+        openDefaultSection();
       }
       return;
     }
@@ -146,17 +146,19 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     runArps();
   }
 
-  const sections = ['chords', 'routing', 'synths', 'effects'] as const;
+  const channel = document.getElementById('editor-channel');
+  const sections = [channel ? 'visual' : 'chords', 'routing', 'synths', 'effects'] as const;
   const tabs = sections.map(section => element<HTMLButtonElement>('tab-' + section));
   const panels = sections.map(section => element('panel-' + section));
   let selected = 0;
 
   function openSection(index: number, focus = false): void {
-    if (selected === 0 && index !== 0) {
+    if (!channel && selected === 0 && index !== 0) {
       upper.releaseInputs();
       resetBends[0]();
     }
     selected = index;
+    if (channel) channel.hidden = sections[index] !== 'synths' && sections[index] !== 'effects';
     tabs.forEach((tab, position) => {
       const current = position === index;
       tab.tabIndex = current ? 0 : -1;
@@ -166,7 +168,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     if (focus) tabs[index].focus();
   }
 
-  function openChords(): void {
+  function openDefaultSection(): void {
     openSection(0, true);
   }
 
@@ -237,5 +239,5 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
 
   if (observer) publish({ type: 'chord', at: performance.now(), harmony: harmony.current });
   runArps();
-  return { silence, openChords };
+  return { silence, openDefaultSection };
 }

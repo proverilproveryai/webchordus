@@ -18,18 +18,22 @@ export function mountFilterEditor(
 ) {
   host.classList.add('filter-editor');
   host.innerHTML = `
-    <div class="filter-response">
-      <canvas width="640" height="196" role="img" aria-label="Амплитудно-частотная характеристика"></canvas>
-      <div class="filter-scale" aria-hidden="true"><span>20 Гц</span><span>200</span><span>2 кГц</span><span>18 кГц</span></div>
+    <div class="filter-main">
+      <div class="filter-response">
+        <canvas width="384" height="128" role="img" aria-label="Амплитудно-частотная характеристика"></canvas>
+        <div class="filter-scale" aria-hidden="true"><span>20 Гц</span><span>200</span><span>2 кГц</span><span>18 кГц</span></div>
+      </div>
+      <div class="filter-knobs"></div>
     </div>
-    <div class="filter-knobs"></div>
-    <details class="filter-lfo">
-      <summary>LFO среза</summary>
+    <section class="filter-lfo" aria-label="LFO среза">
       <div class="lfo-controls">
-        <canvas width="128" height="48" role="img" aria-label="Форма LFO"></canvas>
+        <div class="lfo-preview">
+          <canvas width="256" height="96" role="img" aria-label="Форма LFO"></canvas>
+          <span>LFO среза</span>
+        </div>
         <div class="lfo-knobs"></div>
       </div>
-    </details>`;
+    </section>`;
   const [response, wave] = host.querySelectorAll('canvas');
   const handle = (change: (settings: FilterSettings) => void) => {
     change(read());

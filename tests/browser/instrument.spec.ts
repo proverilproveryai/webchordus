@@ -7,6 +7,8 @@ import { collectMaxWeb } from '../../scripts/collect-max-web.mjs';
 import { startReceiver } from '../../max/receiver.mjs';
 
 const visual = (page: Page) => page.locator('.visual');
+const editorChannel = (page: Page, channel: 'A' | 'B') =>
+  page.locator('#editor-channel').getByRole('button', { name: 'Канал ' + channel });
 const output = 'test-results/atlas-review';
 
 async function open(page: Page) {
@@ -43,6 +45,7 @@ test('photographs and plays the four main surfaces', async ({ page, browserName 
   page.on('pageerror', error => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
+  await splitLayout(page);
   await page.locator('.key').filter({ hasText: /^Dm$/ }).press('Space');
   await expect(page.locator('.graphic-chord')).toHaveText('Dm');
   await screenshot(page, browserName + '-atlas');
@@ -75,7 +78,7 @@ test('photographs and plays the four main surfaces', async ({ page, browserName 
   await type.press('ArrowRight');
   await expect(type).toHaveAttribute('aria-valuetext', 'LP4');
   await page.getByRole('slider', { name: 'Резонанс' }).fill('11');
-  await page.locator('.filter-lfo summary').click();
+  await expect(page.locator('.filter-lfo canvas')).toBeVisible();
   await page.getByRole('slider', { name: 'Форма волны LFO' }).press('ArrowRight');
   const depth = page.getByRole('slider', { name: 'Глубина' });
   await depth.fill('5');
@@ -85,13 +88,13 @@ test('photographs and plays the four main surfaces', async ({ page, browserName 
   await division.press('ArrowLeft');
   await expect(division).toHaveAttribute('aria-valuetext', '1/4');
   await screenshot(page, browserName + '-filter');
-  await page.locator('#fx-channel').selectOption('B');
+  await editorChannel(page, 'B').click();
   await expect(type).toHaveAttribute('aria-valuetext', 'Bypass');
   await type.fill('3');
   await expect(type).toHaveAttribute('aria-valuetext', 'BP');
   await expect(depth).toHaveAttribute('aria-valuetext', '0');
   await expect(division).toHaveAttribute('aria-valuetext', '1/2');
-  await page.locator('#fx-channel').selectOption('A');
+  await editorChannel(page, 'A').click();
   await expect(type).toHaveAttribute('aria-valuetext', 'LP4');
   await expect(depth).toHaveAttribute('aria-valuetext', '±12 пт');
   await expect(division).toHaveAttribute('aria-valuetext', '1/4');
@@ -124,8 +127,8 @@ test('full screen uses the whole instrument and has a visible exit', async ({ pa
   await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
 });
 
-test('320px instrument switches modules without scrolling the page or releasing an upper chord', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 568 });
+test('compact landscape instrument switches modules without scrolling the page or releasing an upper chord', async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 });
   await page.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }));
   await open(page);
   await page.locator('.hold').click();
@@ -163,72 +166,77 @@ test('320px instrument switches modules without scrolling the page or releasing 
   await page.locator('#upper-window .module-parameters').click();
   await expect(page.locator('#upper-parameters')).toBeHidden();
   await noOverflow(page);
-  expect(await page.evaluate(() => [window.scrollY, document.documentElement.scrollHeight])).toEqual([0, 568]);
+  expect(await page.evaluate(() => [window.scrollY, document.documentElement.scrollHeight])).toEqual([0, 320]);
 });
 
-test('responsive iPhone and iPad surfaces retain touch controls', async ({ browser, browserName }) => {
+async function splitLayout(page: Page) {
+  const [chords, editor, lower] = await page.evaluate(() =>
+    ['#panel-chords', '.editor-pane', '#lower-window'].map(selector => {
+      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+  expect(Math.abs(chords.width - editor.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(chords.y - editor.y)).toBeLessThanOrEqual(1);
+  expect(chords.x + chords.width).toBeLessThanOrEqual(editor.x + 1);
+  expect(lower.y).toBeGreaterThanOrEqual(chords.y + chords.height - 1);
+  expect(Math.abs(lower.x - chords.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(lower.x + lower.width - editor.x - editor.width)).toBeLessThanOrEqual(1);
+}
+
+test('iPhone and iPad launch from the Home Screen in landscape', async ({ browser, browserName }) => {
   test.skip(browserName !== 'webkit');
-  for (const [device, w, h] of [['iPhone 13', 390, 844], ['iPad (gen 7)', 810, 1080]] as const) {
+  for (const [device, width, height] of [['iPhone 13', 844, 390], ['iPad (gen 7)', 1080, 810]] as const) {
     const { defaultBrowserType, ...options } = devices[device];
     const context = await browser.newContext(options);
     try {
       const page = await context.newPage();
-      for (const [width, height] of [[w, h], [h, w]]) {
-        await page.setViewportSize({ width, height });
-        await open(page);
-        if (width < 550) {
-          await expect(visual(page)).toHaveAttribute('data-collapsed', '');
-          await page.getByRole('button', { name: 'Развернуть Atlas' }).tap();
-          await expect(page.locator('.graphic')).toBeVisible();
-          await page.getByRole('button', { name: 'Свернуть Atlas' }).tap();
-        }
-        await page.locator('.key').filter({ hasText: /^Dm$/ }).tap();
-        await expect(page.locator('.graphic-chord')).toHaveText('Dm');
-        await page.locator('.string').nth(3).tap();
-        await noOverflow(page);
-        const sizes = await zoneSizes(page);
-        const atlas = (await visual(page).boundingBox())!;
-        if (width >= 700 && height > 640) {
-          expect(atlas.x + atlas.width).toBeLessThanOrEqual(sizes[4] + 1);
-          expect(atlas.width / width).toBeCloseTo(0.28, 2);
-        }
-        if (height > 640) expect(sizes[3] / height).toBeCloseTo(0.28, 2);
-        else expect(sizes[2] / width).toBeCloseTo(0.48, 2);
-        await page.locator('#back-to-launcher').click({ trial: true });
-        await screenshot(page, 'mobile-atlas-' + width);
-        await euclidean(page);
-        expect(await zoneSizes(page)).toEqual(sizes);
-        await expect(page.locator('.pulse-rings')).toBeInViewport();
-        await noOverflow(page);
-        await screenshot(page, 'mobile-euclidean-' + width);
-        await page.locator('#tab-routing').tap();
-        await noOverflow(page);
-        await page.locator('#tab-synths').tap();
-        const synth = page.locator('#panel-synths');
-        expect(await synth.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-        const scrollRange = await synth.evaluate(element => element.scrollHeight - element.clientHeight);
-        await page.locator('#lower-window .module-choice').tap();
-        await page.locator('#lower-module-options [data-kind="harp"]').tap();
-        expect(await synth.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(scrollRange);
-        await euclidean(page);
-        await noOverflow(page);
-        await screenshot(page, 'mobile-synths-' + width);
-        await page.locator('#tab-effects').tap();
-        await page.getByRole('slider', { name: 'Тип фильтра' }).fill('1');
-        await page.locator('.filter-lfo summary').tap();
-        await page.locator('.lfo-controls').scrollIntoViewIfNeeded();
-        const graph = (await page.locator('.lfo-controls canvas').boundingBox())!;
-        const controls = (await page.locator('.lfo-knobs').boundingBox())!;
-        expect(graph.x + graph.width).toBeLessThan(controls.x);
-        await noOverflow(page);
-        await screenshot(page, 'mobile-filter-' + width);
-        await page.locator('#tab-fx-ambience').tap();
-        await page.getByRole('button', { name: 'Reclock', exact: true }).tap();
-        await page.locator('#reverb-knobs').scrollIntoViewIfNeeded();
-        await expect(page.locator('#reverb-knobs').getByRole('slider')).toHaveCount(3);
-        await noOverflow(page);
-        await screenshot(page, 'mobile-reclock-' + width);
-      }
+      await page.setViewportSize({ width: height, height: width });
+      await page.goto('/');
+      await expect(page.locator('#mobile-install')).toBeVisible();
+      await expect(page.locator('#enter-fullscreen')).toBeHidden();
+      await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+      await page.reload();
+      await expect(page.locator('#mobile-rotate')).toBeVisible();
+      await expect(page.locator('.instrument')).toHaveCount(0);
+      await page.setViewportSize({ width, height });
+      await page.locator('#enter-fullscreen').tap();
+      await splitLayout(page);
+      await page.locator('.key').filter({ hasText: /^Dm$/ }).tap();
+      await expect(page.locator('.graphic-chord')).toHaveText('Dm');
+      await page.locator('.string').nth(3).tap();
+      await noOverflow(page);
+      await screenshot(page, 'mobile-atlas-' + width);
+      const sizes = await zoneSizes(page);
+      await euclidean(page);
+      expect(await zoneSizes(page)).toEqual(sizes);
+      await expect(page.locator('.pulse-rings')).toBeInViewport();
+      await screenshot(page, 'mobile-euclidean-' + width);
+      await page.locator('.hold').tap();
+      await page.getByRole('button', { name: 'Dm', exact: true }).tap();
+      await page.locator('#tab-routing').tap();
+      await expect(visual(page)).toBeHidden();
+      await expect(page.locator('#editor-channel')).toBeHidden();
+      await expect(page.locator('.key').last()).toBeInViewport();
+      await expect(visual(page)).toHaveAttribute('data-voices', '4');
+      await page.locator('#tab-synths').tap();
+      await expect(editorChannel(page, 'A')).toBeInViewport();
+      const synth = page.locator('#panel-synths');
+      expect(await synth.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await noOverflow(page);
+      await screenshot(page, 'mobile-synths-' + width);
+      await page.locator('#tab-effects').tap();
+      await page.getByRole('slider', { name: 'Тип фильтра' }).fill('1');
+      const response = (await page.locator('.filter-main canvas').boundingBox())!;
+      const wave = (await page.locator('.filter-lfo canvas').boundingBox())!;
+      const controls = (await page.locator('.lfo-knobs').boundingBox())!;
+      expect(response.x + response.width).toBeLessThanOrEqual(wave.x);
+      expect(wave.y + wave.height).toBeLessThanOrEqual(controls.y);
+      await noOverflow(page);
+      await screenshot(page, 'mobile-filter-' + width);
+      await page.locator('#tab-fx-ambience').tap();
+      await page.getByRole('button', { name: 'Reclock', exact: true }).tap();
+      await expect(page.locator('#reverb-knobs').getByRole('slider')).toHaveCount(3);
+      await noOverflow(page);
     } finally { await context.close(); }
   }
 });
@@ -265,7 +273,9 @@ test('Web MIDI routes change from shared to independent', async ({ page, browser
   await page.addInitScript(() => {
     const packets: number[][] = [];
     Object.assign(window, { packets });
-    const output = {
+    const editorChannel = (page: Page, channel: 'A' | 'B') =>
+  page.locator('#editor-channel').getByRole('button', { name: 'Канал ' + channel });
+const output = {
       id: 'midi-test', name: 'MIDI test', state: 'connected',
       send: (bytes: number[]) => packets.push([...bytes]),
     };
@@ -310,6 +320,9 @@ test('Max web assets serve Atlas and reconnect approved phones', async ({ page }
     const fontResponse = await page.request.get(new URL(font, url).href);
     expect(fontResponse.headers()['content-type']).toBe('font/woff2');
     expect((await fontResponse.body()).subarray(0, 4).toString()).toBe('wOF2');
+    const dub = await page.request.get(new URL('faust/dub-resonator-module.wasm', url).href);
+    expect(dub.headers()['content-type']).toBe('application/wasm');
+    expect((await dub.body()).subarray(0, 4)).toEqual(Buffer.from([0, 97, 115, 109]));
     await receiver.close();
     await expect(page.locator('#live-warning')).toBeVisible();
     receiver = await startReceiver({ ...options, port: Number(url.port) });
@@ -334,11 +347,11 @@ test('Max on iPhone requires its Home Screen app and keeps pairing across rotati
   try {
     const tab = await context.newPage();
     await tab.goto(url.href);
-    await expect(tab.locator('#live-iphone-install')).toBeVisible();
-    await expect(tab.locator('#live-iphone-address')).toHaveText(url.origin + '/');
+    await expect(tab.locator('#mobile-install')).toBeVisible();
+    await expect(tab.locator('#mobile-install-address')).toHaveText(url.origin + '/');
     await expect(tab.locator('#enter-fullscreen')).toBeHidden();
     await tab.setViewportSize({ width: 568, height: 320 });
-    await expect(tab.locator('#live-iphone-install')).toBeVisible();
+    await expect(tab.locator('#mobile-install')).toBeVisible();
     await expect(tab.locator('.instrument')).toHaveCount(0);
     await screenshot(tab, 'iphone-live-install');
     await tab.close();
@@ -347,7 +360,7 @@ test('Max on iPhone requires its Home Screen app and keeps pairing across rotati
     await app.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
     await app.setViewportSize({ width: 320, height: 568 });
     await app.goto(url.href);
-    await expect(app.locator('#live-iphone-rotate')).toBeVisible();
+    await expect(app.locator('#mobile-rotate')).toBeVisible();
     await expect(app.locator('.instrument')).toHaveCount(0);
     await app.setViewportSize({ width: 568, height: 320 });
     await expect(app.locator('#live-pair')).toBeVisible();
@@ -358,26 +371,17 @@ test('Max on iPhone requires its Home Screen app and keeps pairing across rotati
     await expect(app.locator('.string').last()).toBeInViewport();
     await expect(app.locator('#back-to-launcher')).toBeInViewport();
     await noOverflow(app);
-    async function keysFit() {
-      const lastKey = (await app.locator('.key').last().boundingBox())!;
-      const atlas = (await visual(app).boundingBox())!;
-      expect(lastKey.y + lastKey.height).toBeLessThanOrEqual(atlas.y + 1);
-      expect(lastKey.height).toBeGreaterThanOrEqual(26);
-    }
-    await keysFit();
-    await app.getByRole('button', { name: 'Развернуть Atlas' }).tap();
-    await keysFit();
+    await splitLayout(app);
     const meter = (await app.locator('.visual-meter').boundingBox())!;
     const readout = (await app.locator('.visual-readout').boundingBox())!;
     expect(meter.y + meter.height).toBeLessThanOrEqual(readout.y + readout.height + 1);
     expect(meter.y + meter.height).toBeLessThanOrEqual(321);
     await screenshot(app, 'iphone-live-atlas');
-    await app.getByRole('button', { name: 'Свернуть Atlas' }).tap();
     await app.locator('.hold').tap();
     await app.getByRole('button', { name: 'Dm', exact: true }).tap();
     await expect(visual(app)).toHaveAttribute('data-voices', '4');
     await app.setViewportSize({ width: 320, height: 568 });
-    await expect(app.locator('#live-iphone-rotate')).toBeVisible();
+    await expect(app.locator('#mobile-rotate')).toBeVisible();
     await expect(app.locator('.instrument')).toBeHidden();
     await app.setViewportSize({ width: 568, height: 320 });
     await expect(app.locator('#live-start')).toBeHidden();
@@ -401,8 +405,15 @@ test('Vintage Poly loads and retains separate modulation controls on A and B', a
   await expect(a.getByRole('slider', { name: 'PWM' })).toHaveAttribute('aria-valuetext', '40%');
   await expect(a.getByRole('slider', { name: 'Chorus' })).toHaveAttribute('aria-valuetext', '45%');
   await a.getByRole('slider', { name: 'Sub' }).fill('60');
+  await editorChannel(page, 'B').click();
+  await expect(a).toBeHidden();
   await b.getByRole('combobox').selectOption('vintage-poly');
   await expect(b.getByRole('slider', { name: 'Sub' })).toHaveAttribute('aria-valuetext', '22%');
+  await page.locator('#tab-effects').click();
+  await expect(editorChannel(page, 'B')).toHaveAttribute('aria-pressed', 'true');
+  await editorChannel(page, 'A').click();
+  await page.locator('#tab-synths').click();
+  await expect(b).toBeHidden();
   await a.getByRole('combobox').selectOption('classic');
   await a.getByRole('combobox').selectOption('vintage-poly');
   await expect(a.getByRole('slider', { name: 'Sub' })).toHaveAttribute('aria-valuetext', '60%');
@@ -412,11 +423,89 @@ test('Vintage Poly loads and retains separate modulation controls on A and B', a
   }
 });
 
+for (const fallback of [false, true]) {
+  test('Dub Resonator plays through ' + (fallback ? 'ScriptProcessor' : 'AudioWorklet'), async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium');
+    await page.addInitScript(useFallback => {
+      if (useFallback) Object.defineProperty(AudioContext.prototype, 'audioWorklet', { get: () => undefined });
+      const meter = { peak: 0, recent: 0 };
+      Object.assign(window, { dubMeter: meter });
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function (this: AudioNode, destination: AudioNode | AudioParam, ...args: unknown[]) {
+        if (destination instanceof AudioDestinationNode && this instanceof WaveShaperNode) {
+          const analyser = this.context.createAnalyser();
+          analyser.fftSize = 1024;
+          connect.call(this, analyser);
+          const samples = new Float32Array(analyser.fftSize);
+          function measure() {
+            analyser.getFloatTimeDomainData(samples);
+            meter.recent = Math.max(...samples.map(Math.abs));
+            meter.peak = Math.max(meter.peak, meter.recent);
+            requestAnimationFrame(measure);
+          }
+          measure();
+        }
+        return Reflect.apply(connect, this, [destination, ...args]);
+      } as typeof connect;
+    }, fallback);
+    await open(page);
+    await page.locator('#tab-synths').click();
+    const a = page.locator('#synth-A-editor');
+    const b = page.locator('#synth-B-editor');
+    const ringA = a.getByRole('slider', { name: 'Ring' });
+    const ringB = b.getByRole('slider', { name: 'Ring' });
+    await a.getByRole('combobox').selectOption('dub-resonator');
+    await expect(a.getByRole('slider', { name: 'Strike' })).toHaveValue('35');
+    await expect(a.getByRole('slider', { name: 'Damp' })).toHaveValue('45');
+    await expect(ringA).toHaveValue('42');
+    await ringA.fill('82');
+    await page.locator('#audio').click();
+    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await editorChannel(page, 'B').click();
+    await b.getByRole('combobox').selectOption('dub-resonator');
+    await expect(ringB).toHaveValue('42');
+    await ringB.fill('75');
+    await ringB.locator('..').dblclick();
+    await expect(ringB).toHaveValue('42');
+    await editorChannel(page, 'A').click();
+    await expect(ringA).toHaveValue('82');
+
+    const resetMeter = () => page.evaluate(() => { (window as any).dubMeter.peak = 0; });
+    const meter = (key: 'peak' | 'recent') => page.evaluate(channel => (window as any).dubMeter[channel] as number, key);
+    await resetMeter();
+    const minor = (await page.getByRole('button', { name: 'Dm', exact: true }).boundingBox())!;
+    await page.mouse.move(minor.x + minor.width / 2, minor.y + minor.height / 2);
+    await page.mouse.down();
+    await page.getByRole('button', { name: 'D7', exact: true }).press('Space');
+    await page.mouse.up();
+    await expect(page.locator('.graphic-chord')).toHaveText('Dm7');
+    await expect.poll(() => meter('peak')).toBeGreaterThan(.003);
+    await page.locator('#lower-window .module-choice').click();
+    await page.locator('#lower-module-options [data-kind="arp"]').click();
+    await expect.poll(() => meter('recent')).toBeLessThan(.0001);
+    await resetMeter();
+    await page.locator('#lower-window .arp-toggle').click();
+    await page.locator('#transport-toggle').click();
+    await expect.poll(() => meter('peak')).toBeGreaterThan(.003);
+    await page.locator('#transport-toggle').click();
+    await euclidean(page);
+    await page.locator('#tab-effects').click();
+    await editorChannel(page, 'B').click();
+    await page.locator('#tab-fx-ambience').click();
+    await page.locator('#delay-division').selectOption('0.75');
+    await page.locator('#delay-knobs').getByRole('slider', { name: 'Mix' }).fill('28');
+    await expect.poll(() => meter('recent')).toBeLessThan(.0001);
+    await resetMeter();
+    await page.locator('#lower-window .arp-toggle').click();
+    await page.locator('#transport-toggle').click();
+    await expect.poll(() => meter('peak')).toBeGreaterThan(.003);
+  });
+}
+
 test('Room, Reclock and Stereo Phaser retain separate settings per channel and insert', async ({ page, browserName }) => {
   await open(page);
   await page.locator('#tab-effects').click();
   await page.locator('#tab-fx-ambience').click();
-  const channel = page.locator('#fx-channel');
   const room = page.getByRole('button', { name: 'Room', exact: true });
   const reclock = page.getByRole('button', { name: 'Reclock', exact: true });
   const reverb = page.locator('#reverb-knobs');
@@ -426,11 +515,11 @@ test('Room, Reclock and Stereo Phaser retain separate settings per channel and i
   await reclock.click();
   await clock.press('Home');
   await expect(clock).toHaveAttribute('aria-valuetext', '500 Гц');
-  await channel.selectOption('B');
+  await editorChannel(page, 'B').click();
   await expect(room).toHaveAttribute('aria-pressed', 'true');
   await reclock.click();
   await expect(clock).toHaveValue('55');
-  await channel.selectOption('A');
+  await editorChannel(page, 'A').click();
   await expect(clock).toHaveValue('0');
   await room.click();
   await expect(reverb.getByRole('slider', { name: 'Уровень' })).toHaveValue('64');
@@ -444,9 +533,9 @@ test('Room, Reclock and Stereo Phaser retain separate settings per channel and i
     await expect(panel.getByRole('slider', { name: 'Rate' })).toHaveValue('0.22');
     await panel.getByRole('slider', { name: 'Depth' }).fill(depth);
   }
-  await channel.selectOption('B');
+  await editorChannel(page, 'B').click();
   await expect(page.locator('#fx-FX3-type')).toHaveValue('bypass');
-  await channel.selectOption('A');
+  await editorChannel(page, 'A').click();
   await expect(page.locator('#fx-FX3').getByRole('slider', { name: 'Depth' })).toHaveValue('72');
   await page.locator('#tab-fx-FX1').click();
   await expect(page.locator('#fx-FX1').getByRole('slider', { name: 'Depth' })).toHaveValue('28');
@@ -620,7 +709,9 @@ test('audio graph filters the intended bands and modulates only the configured c
       return Math.hypot(cos, sin) / 1200;
     }
     const spectrum = new OfflineAudioContext(2, 48_000 / 2, 48_000);
-    const output = spectrum.createChannelMerger(2);
+    const editorChannel = (page: Page, channel: 'A' | 'B') =>
+  page.locator('#editor-channel').getByRole('button', { name: 'Канал ' + channel });
+const output = spectrum.createChannelMerger(2);
     output.connect(spectrum.destination);
     const probes = [100, 1000, 4000];
     const modes = ['bandpass', 'lowpass4'];

@@ -16,19 +16,19 @@
     <h1>webchordus</h1>
     <div class="welcome-copy" id="pages-welcome" hidden>
       <p>Играйте аккорды и арфу со встроенным звуком. Для ритмических партий доступны арпеджиатор и евклидов секвенсор Euclidean.</p>
-      <p>На iPhone и iPad добавьте страницу на экран «Домой». Запуск со значка открывает игровой интерфейс на весь экран, без адресной строки Chrome.</p>
+      <p>На iPhone и iPad добавьте страницу на экран «Домой». Запуск со значка открывает игровой интерфейс на весь экран, в альбомной ориентации.</p>
     </div>
     <button type="button" class="primary" id="enter-fullscreen">Открыть инструмент</button>
-    <section class="live-iphone-gate" id="live-iphone-install" aria-labelledby="live-iphone-install-title" hidden>
-      <h2 id="live-iphone-install-title" tabindex="-1">Откройте Live со значка</h2>
+    <section class="mobile-gate" id="mobile-install" aria-labelledby="mobile-install-title" hidden>
+      <h2 id="mobile-install-title" tabindex="-1">Откройте webchordus со значка</h2>
       <ol>
-        <li>Откройте адрес <code id="live-iphone-address"></code> в Safari.</li>
+        <li>Откройте адрес <code id="mobile-install-address"></code> в браузере.</li>
         <li>Нажмите «Поделиться» → «На экран “Домой”». Если есть переключатель «Открыть как веб-приложение», включите его.</li>
-        <li>Нажмите «Добавить», запустите <strong>webchordus Live</strong> со значка и поверните iPhone горизонтально.</li>
+        <li>Нажмите «Добавить», запустите <strong>webchordus</strong> со значка и поверните устройство горизонтально.</li>
       </ol>
     </section>
-    <section class="live-iphone-gate" id="live-iphone-rotate" aria-labelledby="live-iphone-rotate-title" hidden>
-      <h2 id="live-iphone-rotate-title" tabindex="-1">Поверните iPhone горизонтально</h2>
+    <section class="mobile-gate" id="mobile-rotate" aria-labelledby="mobile-rotate-title" hidden>
+      <h2 id="mobile-rotate-title" tabindex="-1">Поверните устройство горизонтально</h2>
       <p>Если экран не поворачивается, отключите блокировку ориентации в Пункте управления.</p>
     </section>
     <a id="download-live" href="%BASE_URL%downloads/" hidden>Скачать .amxd и настроить Ableton Live</a>
@@ -37,7 +37,7 @@
       <ol>
         <li>Добавьте webchordus Wi-Fi.amxd на MIDI-дорожку перед инструментом.</li>
         <li>Выберите <strong>Chords / Server</strong> и нажмите <strong>Start</strong>.</li>
-        <li>Откройте <a href="http://webchordus.local:8765/">webchordus.local:8765</a> на устройстве в той же сети. На iPhone или iPad добавьте локальную страницу на экран «Домой» и запустите её со значка. На iPhone поверните экран горизонтально.</li>
+        <li>Откройте <a href="http://webchordus.local:8765/">webchordus.local:8765</a> на устройстве в той же сети. На iPhone или iPad добавьте локальную страницу на экран «Домой» и запустите её со значка. Для игры поверните устройство горизонтально.</li>
       </ol>
       <div id="alternate-live-link"></div>
     </details>

@@ -9,10 +9,12 @@ import { performanceAtlas } from './visuals/graphics/scenes/performance-atlas.ts
 const live = isLivePage();
 const standalone = matchMedia('(display-mode: standalone)').matches ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
-const liveIPhone = live && /\biPhone\b/i.test(navigator.userAgent);
+const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const mobile = appleMobile || /Android/.test(navigator.userAgent);
 const landscape = matchMedia('(orientation: landscape)');
-const installGuide = document.querySelector<HTMLElement>('#live-iphone-install')!;
-const rotateGuide = document.querySelector<HTMLElement>('#live-iphone-rotate')!;
+const installGuide = document.querySelector<HTMLElement>('#mobile-install')!;
+const rotateGuide = document.querySelector<HTMLElement>('#mobile-rotate')!;
 const entry = document.querySelector<HTMLElement>('#entry')!;
 const enter = document.querySelector<HTMLButtonElement>('#enter-fullscreen')!;
 const template = document.querySelector<HTMLTemplateElement>('#instrument-template')!;
@@ -21,6 +23,36 @@ let application: HTMLElement | undefined;
 let instrument: ReturnType<typeof mountInstrument> | undefined;
 let fullscreen: HTMLButtonElement | undefined;
 let wantsInstrument = live && standalone;
+
+function layoutEditors(instrument: HTMLElement): HTMLElement {
+  const tabs = instrument.querySelector('.sections')!;
+  const chords = instrument.querySelector('#panel-chords')!;
+  chords.removeAttribute('role');
+  chords.removeAttribute('aria-labelledby');
+  const visualTab = tabs.querySelector('#tab-chords')!;
+  visualTab.id = 'tab-visual';
+  visualTab.textContent = 'Визуализация';
+  visualTab.setAttribute('aria-controls', 'panel-visual');
+
+  const pane = document.createElement('div');
+  pane.className = 'editor-pane';
+  const channel = document.createElement('div');
+  channel.id = 'editor-channel';
+  channel.hidden = true;
+  channel.setAttribute('role', 'group');
+  channel.setAttribute('aria-label', 'Редактируемый канал');
+  const panels = document.createElement('div');
+  panels.className = 'editor-content';
+  const visual = document.createElement('section');
+  visual.id = 'panel-visual';
+  visual.setAttribute('role', 'tabpanel');
+  visual.setAttribute('aria-labelledby', visualTab.id);
+  panels.append(visual, ...instrument.querySelectorAll('#panel-routing, #panel-synths, #panel-effects'));
+  pane.append(tabs, channel, panels);
+  chords.after(pane);
+  instrument.querySelector('#fx-channel')!.closest('label')!.remove();
+  return visual;
+}
 
 function syncFullscreen(): void {
   if (fullscreen) fullscreen.hidden = standalone || !document.fullscreenEnabled || Boolean(document.fullscreenElement);
@@ -38,7 +70,8 @@ function showInstrument(): void {
     application = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
     application.dataset.enter = '';
     document.body.append(application);
-    instrument = mountInstrument(false, mountPerformanceVisual(application, performanceAtlas, true));
+    const visual = layoutEditors(application);
+    instrument = mountInstrument(false, mountPerformanceVisual(visual, performanceAtlas));
     application.querySelector('#back-to-launcher')!.addEventListener('click', leaveInstrument);
     fullscreen = application.querySelector<HTMLButtonElement>('#instrument-fullscreen')!;
     fullscreen.addEventListener('click', requestFullscreen);
@@ -52,7 +85,7 @@ function showInstrument(): void {
   application.hidden = false;
   syncFullscreen();
   window.scrollTo(0, 0);
-  if (!live) instrument?.openChords();
+  if (!live) instrument?.openDefaultSection();
 }
 
 function hideInstrument(): void {
@@ -69,11 +102,12 @@ function leaveInstrument(): void {
   if (document.fullscreenElement) void document.exitFullscreen().catch(syncFullscreen);
 }
 
-function syncIPhoneLaunch(): void {
-  const canPlay = standalone && landscape.matches;
+function syncMobileLaunch(): void {
+  const needsInstall = appleMobile && !standalone;
+  const canPlay = !needsInstall && landscape.matches;
   enter.hidden = !canPlay;
-  installGuide.hidden = standalone;
-  rotateGuide.hidden = !standalone || canPlay;
+  installGuide.hidden = !needsInstall;
+  rotateGuide.hidden = needsInstall || canPlay;
   if (canPlay && wantsInstrument) {
     showInstrument();
   } else if (!canPlay) {
@@ -92,18 +126,15 @@ if (!live) {
 
 enter.textContent = standalone && !live ? 'Играть автономно' : 'Открыть инструмент';
 enter.addEventListener('click', () => {
+  if ((appleMobile && !standalone) || (mobile && !landscape.matches)) return;
   wantsInstrument = true;
-  if (liveIPhone) {
-    syncIPhoneLaunch();
-    return;
-  }
   requestFullscreen();
   showInstrument();
 });
 document.addEventListener('fullscreenchange', syncFullscreen);
-if (liveIPhone) {
-  root.dataset.liveIphone = '';
-  document.querySelector('#live-iphone-address')!.textContent = location.origin + '/';
-  landscape.addEventListener('change', syncIPhoneLaunch);
-  syncIPhoneLaunch();
+if (mobile) {
+  root.dataset.mobile = '';
+  document.querySelector('#mobile-install-address')!.textContent = new URL('./', location.href).href;
+  landscape.addEventListener('change', syncMobileLaunch);
+  syncMobileLaunch();
 } else if (wantsInstrument) showInstrument();
