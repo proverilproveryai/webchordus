@@ -133,9 +133,9 @@ test('updates BPM, velocity and actual arpeggiator steps', async ({ page }) => {
   await page.locator('#transport-bpm').press('Enter');
   await expect(page.locator('.graphic-tempo')).toHaveText('96');
 
-  await page.locator('#lower-window .module-choice').click();
-  await page.locator('#lower-module-options [data-kind="arp"]').click();
-  await page.locator('.arp-toggle').click();
+  await page.getByRole('button', { name: 'Арпеджиатор', exact: true }).click();
+  await page.getByRole('button', { name: 'Удерживать ноты арпеджиатора' }).click();
+  await page.locator('#lower-window .string').first().click();
   await expect(page.locator('.graphic-step')).toHaveText('—');
   await page.locator('#transport-toggle').click();
   await expect(page.locator('.graphic-step')).toHaveText(/^[1-9][0-9]*$/);

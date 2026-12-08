@@ -42,7 +42,7 @@ export type ChordMask = keyof typeof CHORDS;
 export type RowMask = (typeof ROWS)[number]['mask'];
 export const PLAYING_WINDOWS = ['upper', 'lower'] as const;
 export type PlayingWindow = (typeof PLAYING_WINDOWS)[number];
-export type ModuleKind = 'chord' | 'harp' | 'arp' | 'pulse';
+export type ModuleKind = 'chord' | 'harp' | 'pulse';
 export const DEFAULT_VELOCITY = 90;
 
 export type NoteEvent = {

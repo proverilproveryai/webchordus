@@ -31,15 +31,14 @@
       <h2 id="mobile-rotate-title" tabindex="-1">Поверните устройство горизонтально</h2>
       <p>Если экран не поворачивается, отключите блокировку ориентации в Пункте управления.</p>
     </section>
-    <a id="download-live" href="%BASE_URL%downloads/" hidden>Скачать .amxd и настроить Ableton Live</a>
     <details id="live-help" hidden>
       <summary>Подключение к Ableton Live по Wi-Fi</summary>
       <ol>
-        <li>Добавьте webchordus Wi-Fi.amxd на MIDI-дорожку перед инструментом.</li>
+        <li><a href="%BASE_URL%downloads/webchordus%20Wi-Fi.amxd" download>Скачать webchordus Wi-Fi.amxd</a>.</li>
+        <li>Добавьте файл на MIDI-дорожку перед инструментом.</li>
         <li>Выберите <strong>Chords / Server</strong> и нажмите <strong>Start</strong>.</li>
-        <li>Откройте <a href="http://webchordus.local:8765/">webchordus.local:8765</a> на устройстве в той же сети. На iPhone или iPad добавьте локальную страницу на экран «Домой» и запустите её со значка. Для игры поверните устройство горизонтально.</li>
+        <li>Откройте <a href="http://webchordus.local:8765/">webchordus.local:8765</a> на устройстве в той же сети. Если имя не открывается, используйте IP-адрес из Max. На iPhone или iPad добавьте локальную страницу на экран «Домой» и запустите её со значка. Для игры поверните устройство горизонтально.</li>
       </ol>
-      <div id="alternate-live-link"></div>
     </details>
   </main>
   <div id="module-menu-layer"></div>
@@ -160,6 +159,7 @@
         </div>
       </section>
       <section id="panel-effects" class="settings" role="tabpanel" aria-labelledby="tab-effects" hidden>
+        <h2 id="fx-current">Filter</h2>
         <div class="fx-header">
           <label>Канал <select id="fx-channel"><option>A</option><option>B</option></select></label>
           <div class="fx-tabs" role="tablist" aria-label="Цепочка эффектов">
@@ -171,7 +171,9 @@
             <span aria-hidden="true">›</span>
             <button type="button" id="tab-fx-FX3" role="tab" aria-controls="fx-FX3" aria-selected="false" tabindex="-1">FX3</button>
             <span aria-hidden="true">›</span>
-            <button type="button" id="tab-fx-ambience" role="tab" aria-controls="fx-ambience" aria-selected="false" tabindex="-1">Delay / Reverb</button>
+            <button type="button" id="tab-fx-delay" role="tab" aria-controls="fx-delay" aria-selected="false" tabindex="-1">Delay</button>
+            <span aria-hidden="true">›</span>
+            <button type="button" id="tab-fx-reverb" role="tab" aria-controls="fx-reverb" aria-selected="false" tabindex="-1">Reverb</button>
           </div>
         </div>
         <div id="fx-filter" class="fx-panel" role="tabpanel" aria-labelledby="tab-fx-filter">
@@ -181,48 +183,49 @@
           <label>Эффект
             <select id="fx-FX1-type" aria-label="Эффект FX1"></select>
           </label>
-          <div id="fx-FX1-knobs" class="direct-knobs" hidden></div>
+          <div id="fx-FX1-knobs" class="fx-insert-controls" hidden></div>
           <p id="fx-FX1-status" class="fx-status" role="status" hidden></p>
         </div>
         <div id="fx-FX2" class="fx-panel" role="tabpanel" aria-labelledby="tab-fx-FX2" hidden>
           <label>Эффект
             <select id="fx-FX2-type" aria-label="Эффект FX2"></select>
           </label>
-          <div id="fx-FX2-knobs" class="direct-knobs" hidden></div>
+          <div id="fx-FX2-knobs" class="fx-insert-controls" hidden></div>
           <p id="fx-FX2-status" class="fx-status" role="status" hidden></p>
         </div>
         <div id="fx-FX3" class="fx-panel" role="tabpanel" aria-labelledby="tab-fx-FX3" hidden>
           <label>Эффект
             <select id="fx-FX3-type" aria-label="Эффект FX3"></select>
           </label>
-          <div id="fx-FX3-knobs" class="direct-knobs" hidden></div>
+          <div id="fx-FX3-knobs" class="fx-insert-controls" hidden></div>
           <p id="fx-FX3-status" class="fx-status" role="status" hidden></p>
         </div>
-        <div id="fx-ambience" class="fx-panel" role="tabpanel" aria-labelledby="tab-fx-ambience" hidden>
-          <div class="fx-ambience">
-            <fieldset>
-              <legend>Delay</legend>
-              <label>Деление Clock
-                <select id="delay-division">
-                  <option value="0.25">1/16</option>
-                  <option value="0.5">1/8</option>
-                  <option value="0.75" selected>1/8 с точкой</option>
-                  <option value="1">1/4</option>
-                </select>
-              </label>
-              <div id="delay-knobs" class="direct-knobs"></div>
-            </fieldset>
-            <span aria-hidden="true">›</span>
-            <fieldset>
-              <legend>Reverb</legend>
-              <div id="reverb-mode" class="segments" role="group" aria-label="Режим реверберации">
-                <button type="button" data-value="room" aria-pressed="true">Room</button>
-                <button type="button" data-value="reclock" aria-pressed="false">Reclock</button>
-              </div>
-              <div id="reverb-knobs" class="direct-knobs"></div>
-              <p id="reverb-status" class="fx-status" role="status" hidden></p>
-            </fieldset>
+        <div id="fx-delay" class="fx-panel" role="tabpanel" aria-labelledby="tab-fx-delay" hidden>
+          <label>Тип Delay
+            <select id="delay-type">
+              <option value="ping-pong">Ping-pong</option>
+              <option value="reverse" disabled>Reverse</option>
+            </select>
+          </label>
+          <label>Деление Clock
+            <select id="delay-division">
+              <option value="0.25">1/16</option>
+              <option value="0.5">1/8</option>
+              <option value="0.75" selected>1/8 с точкой</option>
+              <option value="1">1/4</option>
+            </select>
+          </label>
+          <button type="button" id="delay-throw" class="fx-hold" aria-pressed="false">Throw</button>
+          <div id="delay-knobs" class="direct-knobs"></div>
+        </div>
+        <div id="fx-reverb" class="fx-panel" role="tabpanel" aria-labelledby="tab-fx-reverb" hidden>
+          <div id="reverb-mode" class="segments" role="group" aria-label="Режим реверберации">
+            <button type="button" data-value="room" aria-pressed="true">Room</button>
+            <button type="button" data-value="reclock" aria-pressed="false">Reclock</button>
+            <button type="button" data-value="spring" aria-pressed="false">Spring</button>
           </div>
+          <div id="reverb-knobs" class="direct-knobs"></div>
+          <p id="reverb-status" class="fx-status" role="status" hidden></p>
         </div>
       </section>
       <section id="lower-window" class="module-window" aria-label="Нижнее окно"></section>
@@ -235,22 +238,12 @@
         <button type="button" class="module-choice" aria-expanded="false"></button>
         <div class="module-options" role="group" aria-label="Выбор модуля" hidden>
           <button type="button" data-kind="harp" aria-pressed="false">Арфа</button>
-          <button type="button" data-kind="arp" aria-pressed="false">Арпеджиатор</button>
           <button type="button" data-kind="pulse" aria-pressed="false">Euclidean</button>
         </div>
       </div>
       <div class="module-content"></div>
     </div>
     <div class="module-knobs" role="group" aria-label="Параметры модуля"></div>
-  </template>
-  <template id="live-link-template">
-    <form class="live-link">
-      <label>Локальный адрес из webchordus Wi-Fi
-        <input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-      </label>
-      <button type="submit">Открыть Live</button>
-      <p role="status"></p>
-    </form>
   </template>
   <template id="chord-module-template">
     <div class="chords">
@@ -263,16 +256,6 @@
         <button type="button" class="sharp" aria-label="Повысить на полутон" aria-pressed="false">♯</button>
       </div>
       <div class="matrix" role="group" aria-label="Кнопки аккордов"></div>
-    </div>
-  </template>
-  <template id="arp-module-template">
-    <div class="arp-controls">
-      <output class="harmony" aria-label="Текущий аккорд">C</output>
-      <button type="button" class="arp-toggle" aria-pressed="false">Играть</button>
-      <small class="arp-clock-hint">Запустите Clock</small>
-    </div>
-    <div class="arp-pads" role="group" aria-label="Первая нота арпеджио">
-      <button type="button" class="arp-pad" aria-pressed="true">Авто</button>
     </div>
   </template>
   <script type="module" src="/src/main.ts"></script>

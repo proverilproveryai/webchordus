@@ -3,6 +3,7 @@ import { PLAYING_WINDOWS, type NoteEvent, type PlayingWindow } from './instrumen
 import { connectFaust, loadVoiceFactory, type FaustVoiceControls, type PerformanceParameter } from './faust-audio.ts';
 import { FaustVoiceBank, type VoiceEnvelope } from './faust-voices.ts';
 import { EffectsBus } from './effects.ts';
+import { createMasterLimiter } from './effect-mix.ts';
 import { createGuitarAmp, SynthTone } from './synth-tone.ts';
 import {
   ADDITIONAL_MODELS, SYNTH_SLOTS, createPatch, isAdditionalModel, voiceShape,
@@ -12,7 +13,7 @@ import {
 type Banks = Record<PlayingWindow, FaustVoiceBank>;
 type WindowRoutes = Record<PlayingWindow, Record<SynthSlot, GainNode>>;
 type VoiceGraph = { context: AudioContext; ready: Promise<Banks>; banks?: Banks };
-type EnvelopeTrace = { part: PlayingWindow; model: SynthModel; voice: VoiceEnvelope };
+type EnvelopeTrace = { model: SynthModel; voice: VoiceEnvelope };
 const voiceBanks = ([upper, lower]: FaustVoiceControls[]): Banks =>
   ({ upper: new FaustVoiceBank(upper), lower: new FaustVoiceBank(lower) });
 
@@ -37,7 +38,7 @@ export class Synth {
   private readonly outputLevels: Record<SynthSlot, number> = { A: DEFAULT_OUTPUT_LEVEL, B: DEFAULT_OUTPUT_LEVEL };
   private readonly bends: Record<PlayingWindow, number> = { upper: 0, lower: 0 };
   private readonly routes: Record<PlayingWindow, SynthSlot> = { upper: 'A', lower: 'B' };
-  readonly patches = { A: createPatch(), B: createPatch() };
+  readonly patches = { A: createPatch('A'), B: createPatch('B') };
   readonly effects = new EffectsBus();
 
   onStateChange?: (state: AudioContextState) => void;
@@ -150,21 +151,21 @@ export class Synth {
     }
   }
 
-  envelopeTrace(slot: SynthSlot, part: PlayingWindow) {
+  envelopeTrace(slot: SynthSlot) {
     const now = this.context?.currentTime ?? 0;
     const model = this.patches[slot].model;
     const voice = this.traces[slot].reduce<VoiceEnvelope | undefined>((latest, trace) => {
       const candidate = trace.voice;
-      return trace.part === part && trace.model === model
+      return trace.model === model
         && !candidate.cancelled && candidate.startedAt <= now && now < candidate.freeAt
         && (!latest || candidate.startedAt >= latest.startedAt) ? candidate : latest;
     }, undefined);
     return voice && { voice, now };
   }
 
-  private trackEnvelope(slot: SynthSlot, part: PlayingWindow, voice: VoiceEnvelope, now: number): void {
+  private trackEnvelope(slot: SynthSlot, voice: VoiceEnvelope, now: number): void {
     const active = this.traces[slot].filter(trace => !trace.voice.cancelled && trace.voice.freeAt > now);
-    active.push({ part, model: this.patches[slot].model, voice });
+    active.push({ model: this.patches[slot].model, voice });
     this.traces[slot] = active;
   }
 
@@ -202,8 +203,8 @@ export class Synth {
         for (const previous of banks) {
           if (previous !== bank) previous.releaseHeld(event.voice, now);
         }
-        const voice = bank.attack(event, now, delay, voiceShape(patch, event.window));
-        this.trackEnvelope(slot, event.window, voice, now);
+        const voice = bank.attack(event, now, delay, voiceShape(patch));
+        this.trackEnvelope(slot, voice, now);
       }
     }
   }
@@ -217,9 +218,9 @@ export class Synth {
     const patch = this.patches[slot];
     const bank = this.bankFor(event.window, patch.model);
     if (!bank) return () => {};
-    const shape = voiceShape(patch, event.window);
+    const shape = voiceShape(patch);
     const { voice, cancel } = bank.schedule(event, now, onset, onset + (until - at) / 1000, shape);
-    this.trackEnvelope(slot, event.window, voice, now);
+    this.trackEnvelope(slot, voice, now);
     return () => cancel(context.currentTime);
   }
 
@@ -278,19 +279,7 @@ export class Synth {
 
   private createContext(): AudioContext {
     const context = new AudioContext({ latencyHint: 'interactive' });
-    const limiter = context.createDynamicsCompressor();
-    limiter.threshold.value = -14;
-    const ceiling = context.createWaveShaper();
-    ceiling.curve = Float32Array.from({ length: 2049 }, (_, index) => {
-      const sample = index / 1024 - 1;
-      const amplitude = Math.abs(sample);
-      const knee = 0.72;
-      const headroom = 0.17;
-      return amplitude <= knee ? sample
-        : Math.sign(sample) * (knee + headroom * Math.tanh((amplitude - knee) / headroom));
-    });
-    limiter.connect(ceiling);
-    ceiling.connect(context.destination);
+    const limiter = createMasterLimiter(context, context.destination);
     const outputs = { A: context.createGain(), B: context.createGain() };
     for (const slot of SYNTH_SLOTS) {
       outputs[slot].gain.value = this.outputLevels[slot];

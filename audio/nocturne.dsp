@@ -9,7 +9,7 @@ gate(i) = hslider("gate%i", 0, 0, 1, 1);
 cut(i) = hslider("cut%i", 0, 0, 1, 1);
 spread(i) = hslider("spread%i", 0.48, 0, 1, 0.01);
 bloom(i) = hslider("bloom%i", 0.55, 0, 1, 0.01);
-tone(i) = hslider("tone%i", 0.45, 0, 1, 0.01);
+tone(i) = hslider("tone%i", 0.70, 0, 1, 0.01);
 
 voice(i) = filtered * level(i) * voiceControls.adsr(i, gate(i) > 0, reset) * voiceControls.fade(cut(i))
 with {
@@ -25,7 +25,7 @@ with {
   outer = 0.12 * (os.sawN(3, frequencyAt(-detune)) + os.sawN(3, frequencyAt(detune)));
   velocity = min(1, level(i) * 0.71);
   cutoff = min(0.4 * ma.SR, 390 * pow(16, tone(i)) * (0.8 + 0.55 * velocity));
-  filtered = (center + inner + outer) : fi.lowpass(4, cutoff) : *(0.145);
+  filtered = (center + inner + outer) : fi.lowpass(4, cutoff) : *(0.175);
 };
 
 process = sum(i, 16, voice(i));

@@ -47,6 +47,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   };
   const harmony = new SharedHarmony();
   const synth = new Synth();
+  let releaseEffectHolds = () => {};
   const { midi, transport } = setupMidiPanel(silence, runArps, sessionChanged);
   if (transport instanceof InternalTransport) application.dataset.clock = 'internal';
   const sequenceOutput = {
@@ -60,7 +61,6 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     observer && (step => publish({ type: 'arp', ...step })));
   const pulse = new EuclideanPulse('lower', sequenceOutput);
   pulse.setHarmony(harmony.current.chord);
-  arp.setHarmony(harmony.current.chord, harmony.roots);
   const windows = {
     upper: mountPlayingWindow(element('upper-window'), 'upper', 'chord', harmony, play, refreshHarmony,
       undefined, undefined, runArps, () => synth.silenceWindow('upper')),
@@ -80,7 +80,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   }
 
   function publishTransport(at: number, snapshot: TransportSnapshot): void {
-    const arpArmed = arp.armed && snapshot.state === 'playing';
+    const arpArmed = arp.armed && arp.hasNotes && snapshot.state === 'playing';
     const previous = lastTransport?.snapshot;
     if (lastTransport && previous?.state === snapshot.state && lastTransport.arpArmed === arpArmed) {
       if (!('bpm' in snapshot)) return;
@@ -104,7 +104,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     const nextDue = Math.min(arp.update(snapshot, now) ?? Infinity, pulse.update(snapshot, now) ?? Infinity);
     if (arp.armed !== arpWasArmed || pulse.armed !== pulseWasArmed || pulse.currentStep !== pulseStep
         || pulse.patternRevision !== pattern) lower.refresh();
-    if (snapshot.state === 'playing' && (arp.armed || pulse.armed)) {
+    if (snapshot.state === 'playing' && ((arp.armed && arp.hasNotes) || pulse.armed)) {
       const delay = Math.max(1, Math.min(12, nextDue - performance.now()));
       arpTimer = window.setTimeout(() => runArps(), delay);
     }
@@ -117,7 +117,6 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   }
 
   function refreshHarmony(): void {
-    arp.setHarmony(harmony.current.chord, harmony.roots);
     pulse.setHarmony(harmony.current.chord);
     upper.refresh();
     lower.refresh();
@@ -137,6 +136,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   }
 
   function silence(keepArpsArmed = false): void {
+    releaseEffectHolds();
     for (const reset of resetBends) reset();
     upper.silence(keepArpsArmed);
     lower.silence(keepArpsArmed);
@@ -157,6 +157,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
       upper.releaseInputs();
       resetBends[0]();
     }
+    if (sections[index] !== 'effects') releaseEffectHolds();
     selected = index;
     if (channel) channel.hidden = sections[index] !== 'synths' && sections[index] !== 'effects';
     tabs.forEach((tab, position) => {
@@ -206,7 +207,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   window.screen.orientation?.addEventListener('change', suspend);
   window.matchMedia('(orientation: landscape)').addEventListener('change', suspend);
 
-  mountSoundSettings(synth, () => {
+  releaseEffectHolds = mountSoundSettings(synth, () => {
     const now = performance.now();
     arp.refreshPendingAudio(now);
     pulse.refreshPendingAudio(now);

@@ -8,7 +8,7 @@ import { createKnob } from './module-knobs.ts';
 const floor = -42;
 const ceiling = 21;
 const frequencies = Array.from({ length: 193 }, (_, i) => FILTER_MIN * (FILTER_MAX / FILTER_MIN) ** (i / 192));
-const filterLabels = ['Bypass', 'LP', 'LP4', 'BP', 'HP'];
+const filterLabels = ['Bypass', 'LPF', 'LP4', 'BP', 'HP'];
 const waveLabels = ['Синус', 'Треугольник', 'Пила', 'Прямоугольник'];
 const divisionLabels = ['1/16', '1/8', '1/4', '1/2', '1 такт', '2 такта'];
 const depthLabels = LFO_DEPTHS.map(cents => cents ? `±${cents / 100} пт` : '0');
@@ -43,7 +43,7 @@ export function mountFilterEditor(
   const displayFrequency = (value: number) => Math.round(FILTER_MIN * (FILTER_MAX / FILTER_MIN) ** (value / 100));
   const knobPosition = (frequency: number) => Math.log(frequency / FILTER_MIN) / Math.log(FILTER_MAX / FILTER_MIN) * 100;
   const type = createKnob({
-    label: 'Тип фильтра', compactLabel: 'Тип', min: 0, max: FILTER_TYPES.length - 1, reset: 0, labels: filterLabels,
+    label: 'Тип фильтра', compactLabel: 'Тип', min: 0, max: FILTER_TYPES.length - 1, reset: FILTER_TYPES.indexOf(FILTER_DEFAULTS.type), labels: filterLabels,
   }, 0, value => handle(settings => { settings.type = FILTER_TYPES[value]; }));
   const cutoff = createKnob({
     label: 'Срез', min: 0, max: 100, step: 0.01, reset: knobPosition(FILTER_DEFAULTS.frequency),

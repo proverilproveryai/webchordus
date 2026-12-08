@@ -15,7 +15,7 @@ export type FilterSettings = {
 };
 
 export const FILTER_DEFAULTS: Readonly<FilterSettings> = {
-  type: 'bypass', frequency: 1_000, resonance: -3, wave: 'sine', depth: 0, beats: 2,
+  type: 'lowpass', frequency: 12_000, resonance: -3, wave: 'sine', depth: 0, beats: 2,
 };
 
 export const cutoffLimit = (sampleRate: number) => Math.min(FILTER_MAX, sampleRate * 0.45);

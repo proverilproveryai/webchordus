@@ -1,17 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ARP_DIVISIONS, Arpeggiator, arpPitches, arpStartPitches } from '../src/arpeggiator.ts';
+import { ARP_DIVISIONS, Arpeggiator, arpPitches } from '../src/arpeggiator.ts';
 import { LiveTransport } from '../src/live-transport.ts';
 import { InternalTransport, type TransportSnapshot } from '../src/transport.ts';
 import type { ArpStep } from '../src/performance-events.ts';
-import { scaleRoots, type NoteEvent, type PlayingWindow } from '../src/instrument.ts';
+import { type NoteEvent, type PlayingWindow } from '../src/instrument.ts';
 
 const c = [48, 52, 55, 60];
 const g = [55, 59, 62, 67];
-const cMajor = scaleRoots(0, 'ionian');
+const inputNotes = new WeakMap<Arpeggiator, number[]>();
 
-function tickArp(arp: Arpeggiator, snapshot: TransportSnapshot, now: number, chord: number[]): void {
-  arp.setHarmony(chord, cMajor);
+function noteEvent(note: number, type: NoteEvent['type'], voice = 'string:' + note): NoteEvent {
+  const identity = { note, voice, window: 'lower' as const };
+  return type === 'noteOn' ? { ...identity, type, velocity: 90, timbre: 'harp' } : { ...identity, type };
+}
+
+function tickArp(arp: Arpeggiator, snapshot: TransportSnapshot, now: number, notes: number[]): void {
+  const previous = inputNotes.get(arp) ?? [];
+  if (previous !== notes) {
+    arp.handleNotes([
+      ...previous.filter(note => !notes.includes(note)).map(note => noteEvent(note, 'noteOff')),
+      ...notes.filter(note => !previous.includes(note)).map(note => noteEvent(note, 'noteOn')),
+    ]);
+    inputNotes.set(arp, notes);
+  }
   arp.update(snapshot, now);
 }
 
@@ -45,7 +57,7 @@ test('internal tempo changes preserve phase and Start always resets the beat', (
 test('direction, octave stacking and turnarounds use distinct pitches', () => {
   assert.deepEqual(arpPitches([48, 52, 58, 55], 1, 0), [48, 52, 55, 58]);
   assert.deepEqual(arpPitches(c, 2, 1), [72, 67, 64, 60, 55, 52, 48]);
-  assert.deepEqual(arpPitches(c, 1, 2), [48, 52, 55, 60, 55, 52]);
+  assert.deepEqual(arpPitches(c, 1, 2), [48, 52, 55, 60, 60, 55, 52, 48]);
 });
 
 test('each division and gate schedule audio independently of when MIDI becomes due', () => {
@@ -72,7 +84,7 @@ test('each division and gate schedule audio independently of when MIDI becomes d
   }
 });
 
-test('harmony changes rewrite a pending attack and keep the original note-off pitch', () => {
+test('held string changes rewrite a pending attack and keep the original note-off pitch', () => {
   const { createArp, events, audio } = fixture();
   const arp = createArp('lower');
   arp.setArmed(true);
@@ -84,10 +96,10 @@ test('harmony changes rewrite a pending attack and keep the original note-off pi
   tick(221, g);
   assert.equal(audio[1].note, 52);
   assert.equal(audio[1].cancelled, true);
-  assert.equal(audio[2].note, 59);
+  assert.equal(audio[2].note, 55);
   tick(250, g);
   assert.deepEqual(events.map(event => [event.type, event.note]), [
-    ['noteOn', 48], ['noteOff', 48], ['noteOn', 59],
+    ['noteOn', 48], ['noteOff', 48], ['noteOn', 55],
   ]);
 });
 
@@ -186,79 +198,49 @@ test('a clock stall skips expired steps without sending delayed MIDI bursts', ()
   assert.deepEqual(steps[1], { index: 3, division: 0.5, note: 60, at: 750 });
 });
 
-test('start pads omit duplicate pitch classes and notes outside the common mode', () => {
-  const dMajor = [50, 54, 57, 62];
-  assert.deepEqual(arpStartPitches(dMajor, cMajor), [2, 9]);
-  assert.deepEqual(arpPitches(dMajor, 1, 0, 9), [57, 62, 50, 54]);
-  assert.deepEqual(arpStartPitches([67, 60, 55, 52], cMajor), [4, 7, 0]);
-  assert.deepEqual(arpStartPitches([49, 54, 56], cMajor), []);
+test('Exclusive omits repeated endpoints and Order follows pressed strings', () => {
+  assert.deepEqual(arpPitches([67, 60, 64], 1, 3), [60, 64, 67, 64]);
+  assert.deepEqual(arpPitches([67, 60, 64, 67], 1, 7), [67, 60, 64]);
+  assert.deepEqual(arpPitches([124, 127], 3, 0), [124, 127]);
 });
 
-test('chosen first pitch uses the direction-dependent register and keeps the cyclic pattern', () => {
-  assert.deepEqual(arpPitches(c, 2, 0, 4), [52, 55, 60, 64, 67, 72, 48]);
-  assert.deepEqual(arpPitches(c, 2, 1, 4), [64, 60, 55, 52, 48, 72, 67]);
-  assert.deepEqual(arpPitches(c, 1, 2, 4), [52, 55, 60, 55, 52, 48]);
-  assert.deepEqual(arpPitches(c, 1, 0, 3), arpPitches(c, 1, 0));
-});
-
-test('a different pad replaces a queued step on the same grid and leaves the active gate intact', () => {
-  const { createArp, audio, events } = fixture();
-  const arp = createArp('upper');
-  const clock = new InternalTransport();
-  arp.settings.gate = 90;
-  arp.setHarmony(c, cMajor);
-  arp.setArmed(true);
-  clock.start(0);
-  arp.update(clock.read(0), 0);
-  arp.update(clock.read(215), 215);
-  assert.equal(audio[1].note, 52);
-  arp.selectStart(7);
-  arp.update(clock.read(220), 220);
-  assert.equal(audio[0].cancelled, false);
-  assert.equal(audio[1].cancelled, true);
-  assert.equal(audio[2].note, 55);
-  assert.equal(audio[2].at, 250);
-  assert.equal(events.length, 1);
-
-  arp.update(clock.read(225), 225);
-  arp.update(clock.read(250), 250);
-  assert.deepEqual(events.map(event => [event.type, event.note]), [['noteOn', 48], ['noteOff', 48], ['noteOn', 55]]);
-  arp.update(clock.read(470), 470);
-  arp.update(clock.read(500), 500);
-  assert.equal(events.at(-1)?.note, 60);
-  arp.selectStart(7);
-  arp.update(clock.read(720), 720);
-  arp.update(clock.read(750), 750);
-  assert.equal(events.at(-1)?.note, 55);
-});
-
-test('two windows retain independent starts through a shared chord and fall back only when unavailable', () => {
+test('Hold preserves legato notes, replaces them on the next phrase and releases when turned off', () => {
   const { createArp, events } = fixture();
+  const arp = createArp('lower');
   const clock = new InternalTransport();
-  const upper = createArp('upper');
-  const lower = createArp('lower');
-  for (const arp of [upper, lower]) {
-    arp.setHarmony(c, cMajor);
-    arp.setArmed(true);
-  }
-  upper.selectStart(7);
-  lower.selectStart(4);
+  arp.setArmed(true);
+  arp.setHold(true);
   clock.start(0);
-  for (const arp of [upper, lower]) arp.update(clock.read(0), 0);
+  arp.handleNotes([noteEvent(60, 'noteOn'), noteEvent(67, 'noteOn')]);
+  arp.update(clock.read(0), 0);
+  arp.handleNotes([noteEvent(60, 'noteOff'), noteEvent(67, 'noteOff')]);
+  arp.update(clock.read(250), 250);
+  assert.deepEqual(events.filter(event => event.type === 'noteOn').map(event => event.note), [60, 67]);
 
-  const firstAttacks = () => events.filter(event => event.type === 'noteOn').map(event => [event.window, event.note]);
-  assert.deepEqual(firstAttacks(), [['upper', 55], ['lower', 52]]);
-  const next = [59, 62, 67, 71];
-  for (const arp of [upper, lower]) {
-    arp.setHarmony(next, cMajor);
-    arp.update(clock.read(220), 220);
-    arp.update(clock.read(250), 250);
+  arp.handleNotes([noteEvent(65, 'noteOn')]);
+  arp.update(clock.read(500), 500);
+  arp.handleNotes([noteEvent(65, 'noteOff')]);
+  arp.setHold(false);
+  assert.equal(events.at(-1)?.note, 65);
+  assert.equal(events.at(-1)?.type, 'noteOff');
+  const length = events.length;
+  arp.update(clock.read(750), 750);
+  assert.equal(events.length, length);
+});
+
+test('Random, Walk and Pattern stay in the held notes and Pattern repeats', () => {
+  for (const mode of [4, 5, 6]) {
+    const { createArp, events } = fixture();
+    const arp = createArp('lower');
+    const clock = new InternalTransport();
+    arp.setArmed(true);
+    arp.settings.direction = mode;
+    clock.start(0);
+    for (let i = 0; i < 32; i++) tickArp(arp, clock.read(i * 250), i * 250, c);
+    const notes = events.filter(event => event.type === 'noteOn').map(event => event.note);
+    assert.equal(notes.length, 32);
+    assert.ok(notes.every(note => c.includes(note)));
+    if (mode === 5) assert.ok(notes.slice(1).every((note, i) => Math.abs(c.indexOf(note) - c.indexOf(notes[i])) <= 1));
+    if (mode === 6) assert.deepEqual(notes.slice(0, 16), notes.slice(16));
   }
-  assert.equal(upper.startPitch, 7);
-  assert.equal(lower.startPitch, undefined);
-  assert.deepEqual(firstAttacks().slice(2), [['upper', 67], ['lower', 59]]);
-
-  upper.setHarmony(next, scaleRoots(1, 'ionian'));
-  assert.equal(upper.startPitch, undefined);
-  assert.deepEqual(upper.availableStarts, []);
 });

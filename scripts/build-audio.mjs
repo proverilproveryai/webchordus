@@ -14,6 +14,7 @@ try {
     ['minichord', 'dsp'], ['guitar', 'guitar'], ['harpsichord', 'harpsichord'], ['vintage-poly', 'vintage-poly'],
     ['dub-resonator', 'dub-resonator'], ['nocturne', 'nocturne'],
     ['delay', 'delay'], ['reverb', 'reverb'], ['shimmer', 'shimmer'],
+    ['auto-wah', 'auto-wah'], ['tape-stop', 'tape-stop'], ['granular-freeze', 'granular-freeze'], ['spring-reverb', 'spring-reverb'],
   ]) {
     const target = join(temporary, source);
     execFileSync(process.execPath, [join(packageRoot, 'scripts/faust2wasm.js'), join(sources, source + '.dsp'),

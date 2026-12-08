@@ -50,16 +50,17 @@ export function createGuitarAmp(context: AudioContext, output: AudioNode, drive:
   // The drive knob moves the input level against a fixed asymmetric curve.
   overdrive.curve = Float32Array.from({ length: 2049 }, (_, index) => {
     const sample = (index / 1024 - 1) * 2;
-    return Math.tanh(sample + 0.25 * sample * sample);
+    return Math.tanh(1.45 * sample + 0.12 * sample * sample);
   });
   const cabinetLevel = context.createGain();
-  cabinetLevel.gain.value = 0.22;
+  cabinetLevel.gain.value = 0.20;
   input.connect(preamp).connect(overdrive)
-    .connect(filter('lowpass', 3800, -2.32)).connect(filter('lowpass', 3800, 2.32))
-    .connect(filter('peaking', 1400, 1.2, 5)).connect(filter('highpass', 100, -3))
+    .connect(filter('lowpass', 4200, -2.32)).connect(filter('lowpass', 4200, 2.32))
+    .connect(filter('peaking', 300, 0.9, -3)).connect(filter('peaking', 1850, 1.1, 4))
+    .connect(filter('highpass', 100, -3))
     .connect(cabinetLevel).connect(output);
 
-  const gain = (amount: number) => 0.7 + 7 * amount / 100;
+  const gain = (amount: number) => 1.2 * 10 ** (amount * 0.012);
   preamp.gain.value = gain(drive);
   return {
     input,

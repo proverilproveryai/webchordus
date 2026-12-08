@@ -47,14 +47,14 @@ export const SYNTH_MODULATION = {
   harpsichord: { octaveRegister: 30, pluck: 45 },
   'vintage-poly': { pwm: 40, sub: 22, chorus: 45 },
   'dub-resonator': { strike: 35, damp: 45, ring: 42 },
-  nocturne: { spread: 48, bloom: 55, tone: 45 },
+  nocturne: { spread: 48, bloom: 55, tone: 70 },
 };
 
-export function createPatch() {
+export function createPatch(slot: SynthSlot) {
   return {
     model: 'classic' as SynthModel,
     pitch: 0,
-    envelopes: { upper: createEnvelopes('upper'), lower: createEnvelopes('lower') },
+    envelopes: createEnvelopes(slot === 'A' ? 'upper' : 'lower'),
     modulation: structuredClone(SYNTH_MODULATION),
   };
 }
@@ -62,9 +62,9 @@ export function createPatch() {
 export type SynthPatch = ReturnType<typeof createPatch>;
 export type VoiceShape = { parameters: VoiceParameters; envelope: Envelope; tail: number; minimum: number };
 
-export function voiceShape(patch: SynthPatch, part: PlayingWindow): VoiceShape {
+export function voiceShape(patch: SynthPatch): VoiceShape {
   const { model } = patch;
-  const envelope = { ...patch.envelopes[part][model] };
+  const envelope = { ...patch.envelopes[model] };
   const attack = envelope.attack / 1000;
   const decay = envelope.decay / 1000;
   const release = envelope.release / 1000;

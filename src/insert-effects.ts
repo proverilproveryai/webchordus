@@ -10,6 +10,9 @@ export const INSERT_EFFECTS = {
   phaser: 'Stereo Phaser',
   shimmer: 'Shimmer',
   saturator: 'Saturator',
+  'auto-wah': 'Auto-Wah',
+  'tape-stop': 'Tape Stop',
+  'granular-freeze': 'Granular Freeze',
 };
 export type InsertEffect = keyof typeof INSERT_EFFECTS;
 export type InsertStatus = 'ready' | 'loading' | 'error';
@@ -20,6 +23,9 @@ export const INSERT_DEFAULTS = {
   phaser: { rate: 0.22, depth: 55, mix: 40 },
   shimmer: { feedback: 35, level: 25 },
   saturator: { drive: 25, mix: 50 },
+  'auto-wah': { sensitivity: 50, depth: 65, mix: 50 },
+  'tape-stop': { time: 480 },
+  'granular-freeze': { grain: 60, mix: 50 },
 };
 
 export function createInsertSettings() {
@@ -28,12 +34,17 @@ export function createInsertSettings() {
 
 export type InsertSettings = ReturnType<typeof createInsertSettings>;
 type EffectFactory = Awaited<ReturnType<typeof loadFaustEffect>>;
-export type CreateShimmerNode = () => ReturnType<EffectFactory>;
+const FAUST_INSERTS = ['shimmer', 'auto-wah', 'tape-stop', 'granular-freeze'] as const;
+export type FaustInsert = (typeof FAUST_INSERTS)[number];
+export function isFaustInsert(effect: InsertEffect): effect is FaustInsert {
+  return FAUST_INSERTS.some(kind => kind === effect);
+}
+export type CreateFaustInsertNode = (effect: FaustInsert) => ReturnType<EffectFactory>;
 
 type Processor = {
   input: AudioNode;
   output: AudioNode;
-  update(settings: InsertSettings): number;
+  update(settings: InsertSettings, held: boolean): number;
   dispose?(): void;
 };
 
@@ -80,26 +91,48 @@ function createChorus(context: AudioContext): Processor {
   };
 }
 
-function createShimmer(
-  context: AudioContext, node: Awaited<ReturnType<CreateShimmerNode>>,
+function createFaustInsert(
+  context: AudioContext, kind: FaustInsert, node: Awaited<ReturnType<CreateFaustInsertNode>>,
 ): Processor {
   const input = context.createGain();
   input.channelCount = 2;
   input.channelCountMode = 'explicit';
-  const output = createTailLimiter(context);
-  input.connect(node).connect(output);
-  let started = false;
+  input.connect(node);
+  const output = kind === 'shimmer' ? node.connect(createTailLimiter(context)) : node;
+  const set = (key: string, value: number) => node.setParamValue('/webchordus-' + kind + '/' + key, value);
+  let started = kind !== 'shimmer';
+  if (started) node.start();
   return {
     input, output,
-    update({ shimmer }) {
-      node.setParamValue('/webchordus-shimmer/feedback', shimmer.feedback / 100);
-      if (shimmer.level > 0 && !started) {
-        node.start();
-        started = true;
+    update(settings, held) {
+      switch (kind) {
+        case 'shimmer': {
+          const { feedback, level } = settings.shimmer;
+          set('feedback', feedback / 100);
+          if (level > 0 && !started) {
+            node.start();
+            started = true;
+          }
+          return level;
+        }
+        case 'auto-wah': {
+          const { sensitivity, depth, mix } = settings[kind];
+          set('sensitivity', sensitivity / 100);
+          set('depth', depth / 100);
+          return mix;
+        }
+        case 'tape-stop':
+          set('time', settings[kind].time / 1000);
+          set('stop', Number(held));
+          return 100;
+        case 'granular-freeze':
+          set('grain', settings[kind].grain / 1000);
+          set('freeze', Number(held));
+          return settings[kind].mix;
       }
-      return shimmer.level;
     },
     dispose() {
+      input.disconnect();
       node.disconnect();
       node.destroy();
     },
@@ -107,7 +140,7 @@ function createShimmer(
 }
 
 export function createInsertStage(
-  context: AudioContext, input: AudioNode, createShimmerNode: CreateShimmerNode, stateChanged: () => void,
+  context: AudioContext, input: AudioNode, createNode: CreateFaustInsertNode, stateChanged: () => void,
 ) {
   const output = context.createGain();
   const dry = context.createGain();
@@ -116,6 +149,7 @@ export function createInsertStage(
   let kind: InsertEffect = 'bypass';
   let status: InsertStatus = 'ready';
   let revision = 0;
+  let held = false;
   let settings = createInsertSettings();
 
   function setStatus(next: InsertStatus): void {
@@ -126,8 +160,8 @@ export function createInsertStage(
 
   function updateMix(): void {
     const now = context.currentTime;
-    const percent = current?.processor.update(settings) ?? 0;
-    const gains = effectGains(kind === 'shimmer' ? 'additive' : 'crossfade', percent);
+    const percent = current?.processor.update(settings, held) ?? 0;
+    const gains = effectGains(kind === 'shimmer' || kind === 'granular-freeze' ? 'additive' : 'crossfade', percent);
     current?.wet.gain.setTargetAtTime(gains.wet, now, FADE);
     dry.gain.setTargetAtTime(gains.dry, now, FADE);
   }
@@ -154,15 +188,15 @@ export function createInsertStage(
     }, SETTLE_MS);
   }
 
-  async function loadShimmer(request: number): Promise<void> {
+  async function loadInsert(effect: FaustInsert, request: number): Promise<void> {
     setStatus('loading');
     try {
-      const node = await createShimmerNode();
+      const node = await createNode(effect);
       if (request !== revision || context.state === 'closed') {
         node.destroy();
         return;
       }
-      attach(createShimmer(context, node));
+      attach(createFaustInsert(context, effect, node));
       setStatus('ready');
     } catch {
       if (request === revision && context.state !== 'closed') setStatus('error');
@@ -172,6 +206,11 @@ export function createInsertStage(
   return {
     output,
     get status(): InsertStatus { return status; },
+    setHeld(active: boolean) {
+      if (held === active) return;
+      held = active;
+      updateMix();
+    },
     update(next: InsertSettings) {
       settings = next;
       if (kind === next.type) {
@@ -181,11 +220,12 @@ export function createInsertStage(
       kind = next.type;
       revision++;
       detach();
+      if (isFaustInsert(kind)) {
+        updateMix();
+        void loadInsert(kind, revision);
+        return;
+      }
       switch (kind) {
-        case 'shimmer':
-          updateMix();
-          void loadShimmer(revision);
-          return;
         case 'chorus':
           attach(createChorus(context));
           break;

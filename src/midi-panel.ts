@@ -123,9 +123,6 @@ export function setupMidiPanel(
   clockPort.addEventListener('change', () => selectInput(clockPort.value));
 
   button.hidden = typeof navigator.requestMIDIAccess !== 'function';
-  if (button.hidden) {
-    status.textContent = 'В этом браузере доступна игра со встроенным звуком.';
-  }
 
   button.addEventListener('click', async () => {
     button.disabled = true;

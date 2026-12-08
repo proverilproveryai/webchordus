@@ -1,14 +1,12 @@
 import type { Synth } from './audio.ts';
-import { PLAYING_WINDOWS, type PlayingWindow } from './instrument.ts';
 import { createKnob, renderKnobs } from './module-knobs.ts';
 import { MODELS, SYNTH_MODULATION, defaultEnvelope, isAdditionalModel, type Envelope, type SynthModel, type SynthSlot } from './synth-patch.ts';
 
 const names = {
   classic: 'Классика', sine: 'Синус', triangle: 'Треугольник', guitar: 'Электрогитара',
-  harpsichord: 'Клавесин', 'vintage-poly': 'Vintage Poly', 'dub-resonator': 'Dub Resonator',
+  harpsichord: 'Клавесин', 'vintage-poly': 'Vintage Poly', 'dub-resonator': 'Струны',
   nocturne: 'Nocturne',
 };
-const profileNames = { upper: 'Аккорды', lower: 'Щипок' } as const;
 export const percent = (value: number) => value + '%';
 const time = (milliseconds: number) => milliseconds < 1000 ? milliseconds + ' мс' : milliseconds / 1000 + ' с';
 
@@ -70,9 +68,8 @@ function drawEnvelope(canvas: HTMLCanvasElement, settings: Envelope, trace: Retu
 }
 
 export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlot,
-  soundChanged: (part?: PlayingWindow) => void): void {
+  soundChanged: () => void): void {
   const patch = synth.patches[slot];
-  let profile: PlayingWindow = slot === 'A' ? 'upper' : 'lower';
   const heading = document.createElement('div');
   heading.className = 'synth-heading';
   const name = document.createElement('h2');
@@ -81,23 +78,7 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
     label: 'Pitch', reset: 0, min: -12, max: 12, format: value => (value > 0 ? '+' : '') + value + ' пт',
   }, patch.pitch, value => synth.setPitch(slot, value));
   pitch.element.querySelector('input')!.setAttribute('aria-label', 'Pitch ' + slot + ' (полутоны)');
-  const profiles = document.createElement('div');
-  profiles.className = 'segments envelope-profiles';
-  profiles.setAttribute('role', 'group');
-  profiles.setAttribute('aria-label', 'Профиль ADSR');
-  const profileButtons = PLAYING_WINDOWS.map(part => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = profileNames[part];
-    button.addEventListener('click', () => {
-      if (profile === part) return;
-      profile = part;
-      refreshEnvelope();
-    });
-    profiles.append(button);
-    return button;
-  });
-  heading.append(name, profiles, pitch.element);
+  heading.append(name, pitch.element);
 
   const canvas = document.createElement('canvas');
   canvas.className = 'envelope-graph';
@@ -133,12 +114,12 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
     trace: style.getPropertyValue('--instrument-graph-trace').trim() || '#f4ab79',
     active: style.getPropertyValue('--instrument-graph-active').trim() || '#fff2e2',
   };
-  const draw = (trace = synth.envelopeTrace(slot, profile)) =>
-    drawEnvelope(canvas, patch.envelopes[profile][patch.model], trace, colors);
+  const draw = (trace = synth.envelopeTrace(slot)) =>
+    drawEnvelope(canvas, patch.envelopes[patch.model], trace, colors);
   let animation = 0;
   let hadTrace = false;
   function paint(): void {
-    const trace = synth.envelopeTrace(slot, profile);
+    const trace = synth.envelopeTrace(slot);
     if (trace || hadTrace) draw(trace);
     hadTrace = Boolean(trace);
     animation = requestAnimationFrame(paint);
@@ -156,14 +137,12 @@ export function mountSynthEditor(host: HTMLElement, synth: Synth, slot: SynthSlo
   let cancelModulationDrag = () => {};
   function refreshEnvelope(): void {
     cancelEnvelopeDrag();
-    const part = profile;
     const model = patch.model;
-    const defaults = defaultEnvelope(model, part);
-    profileButtons.forEach((button, index) => button.setAttribute('aria-pressed', String(PLAYING_WINDOWS[index] === part)));
-    canvas.setAttribute('aria-label', 'Огибающая ADSR ' + slot + ' · ' + profileNames[part]);
-    cancelEnvelopeDrag = renderKnobs(envelope, patch.envelopes[part][model],
+    const defaults = defaultEnvelope(model, slot === 'A' ? 'upper' : 'lower');
+    canvas.setAttribute('aria-label', 'Огибающая ADSR ' + slot);
+    cancelEnvelopeDrag = renderKnobs(envelope, patch.envelopes[model],
       envelopeControls.map(spec => ({ ...spec, reset: defaults[spec.key] })), () => {
-        soundChanged(part);
+        soundChanged();
         draw();
       });
     draw();

@@ -102,7 +102,7 @@ function workletControls(
 }
 
 type VoiceModel = 'dsp' | AdditionalModel;
-type EffectName = 'delay' | 'reverb' | 'shimmer';
+export type EffectName = 'delay' | 'reverb' | 'shimmer' | 'auto-wah' | 'tape-stop' | 'granular-freeze' | 'spring-reverb';
 
 async function loadFaust(prefix: VoiceModel | EffectName) {
   const base = new URL('faust/', document.baseURI);

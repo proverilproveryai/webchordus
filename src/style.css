@@ -76,12 +76,6 @@ a:focus-visible { outline: 2px solid #fff2e2; outline-offset: 2px; }
 .downloads li + li, #live-help li + li { margin-block-start: .45rem; }
 .download-button { display: grid; place-items: center; min-height: 44px; border-radius: .65rem; text-decoration: none; }
 #live-help h2 { font-size: 1rem; margin-block: 0 .45rem; }
-#alternate-live-link { margin-block-start: .5rem; }
-.live-link { display: grid; width: 100%; gap: .55rem; }
-.live-link label { display: grid; gap: .3rem; text-align: start; font-size: .9rem; }
-.live-link input { min-width: 0; min-height: 44px; padding: .4rem .6rem; font-size: 1rem; }
-.live-link p { font-size: .875rem; }
-.live-link p:empty { display: none; }
 #back-to-standalone { display: inline-grid; place-items: center; min-height: 44px; padding: .5rem .85rem; border-radius: .65rem; text-decoration: none; }
 .live-session { padding: .6rem .8rem; border-radius: .6rem; border: 1px solid var(--border); font-weight: 650; }
 .live-session[data-state="connected"] { color: #b7e7c2; background: #27382f; border-color: #537662; }
@@ -249,18 +243,10 @@ a:focus-visible { outline: 2px solid #fff2e2; outline-offset: 2px; }
 .arp-toggle { padding-inline: .75rem; }
 .arp-clock-hint { display: none; flex-basis: 100%; color: var(--muted); }
 [data-clock="internal"][data-transport="stopped"] .arp-toggle[aria-pressed="true"] + .arp-clock-hint { display: block; }
-.arp-pads {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: clamp(.15rem, 1vw, .45rem);
-  margin-block-start: .45rem;
-}
-.arp-pad {
-  padding-inline: .1rem;
-  font-size: clamp(.74rem, 2vw, 1rem);
-  touch-action: manipulation;
-}
+.harp-arp { display: flex; align-items: center; gap: .3rem; flex: 1; min-width: 0; }
+.harp-arp-knobs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; flex: 1; min-width: 0; }
+.harp-arp-knobs .knob { min-inline-size: 0; }
+.harp-arp-knobs .knob-value { overflow-wrap: anywhere; }
 .chords { display: grid; grid-template-rows: auto minmax(0, 1fr); block-size: 100%; gap: .45rem; min-width: 0; }
 .display {
   min-width: 0;
@@ -296,7 +282,7 @@ a:focus-visible { outline: 2px solid #fff2e2; outline-offset: 2px; }
 .key[data-row="4"] { background: #493e65; }
 .key.selected { border-color: var(--accent); }
 .key.active, .sharp[aria-pressed="true"], .hold[aria-pressed="true"], .arp-toggle[aria-pressed="true"],
-.arp-pad[aria-pressed="true"], .segments [aria-pressed="true"] {
+.harp-arp-toggle[aria-pressed="true"], .arp-hold[aria-pressed="true"], .fx-hold[aria-pressed="true"], .segments [aria-pressed="true"] {
   color: #231b25;
   background: var(--accent);
   border-color: var(--accent);
@@ -359,8 +345,6 @@ a:focus-visible { outline: 2px solid #fff2e2; outline-offset: 2px; }
 .synth-heading, .synth-row { display: grid; align-items: center; gap: .45rem; }
 .synth-heading { grid-template-columns: 1fr auto; }
 .synth-heading > .knob { grid-area: 1 / 2; }
-.envelope-profiles { grid-column: 1 / -1; }
-.envelope-profiles button { min-width: 0; padding-inline: .25rem; font-size: .8rem; }
 .synth-heading h2, #panel-routing h2 { margin: 0; font-size: 1rem; color: var(--accent); }
 .synth-heading .knob { grid-template-columns: auto 2.75rem minmax(2.4rem, auto); grid-template-rows: 2.75rem; }
 .synth-envelope { grid-template-columns: minmax(3.75rem, 1fr) minmax(0, 2fr); }
@@ -377,25 +361,18 @@ a:focus-visible { outline: 2px solid #fff2e2; outline-offset: 2px; }
 .fx-header label { min-width: 4rem; }
 .fx-tabs { display: flex; align-items: center; flex: 1; gap: .25rem; }
 .fx-tabs button { flex: 1; padding-inline: .25rem; min-width: 0; }
-#tab-fx-ambience { flex: 1.65; }
 .fx-status { margin: 0; color: var(--muted); font-size: .85rem; }
 .fx-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
-.fx-tabs span, .fx-ambience > span { color: var(--muted); }
+.fx-tabs span { color: var(--muted); }
 .fx-panel { width: 100%; align-content: start; }
 .fx-panel > label { max-inline-size: 15rem; }
-.fx-panel > .direct-knobs { grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr)); max-inline-size: 18rem; }
-.fx-ambience { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: .45rem; }
-.fx-ambience fieldset { align-self: stretch; }
-#fx-ambience { container-type: inline-size; }
-.reclock-knobs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.reclock-knobs .knob-value { max-inline-size: 100%; overflow-wrap: anywhere; }
-@container (max-width: 390px) {
-  .fx-ambience { grid-template-columns: minmax(0, 1fr); }
-  .fx-ambience > span { display: none; }
-}
-@media (max-height: 430px) and (orientation: landscape) {
-  .fx-ambience fieldset { gap: .35rem; padding-block: 4px; }
-}
+#delay-knobs, #reverb-knobs, #reverb-mode, .fx-insert-controls { width: min(100%, 18rem); }
+#reverb-mode { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#reverb-mode button { min-width: 0; padding-inline: .25rem; }
+.fx-insert-controls { display: grid; gap: .45rem; }
+.fx-insert-controls > .direct-knobs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.5rem), 1fr)); }
+.fx-hold { justify-self: start; touch-action: none; padding-inline: .65rem; }
+#reverb-knobs .knob-value, .fx-insert-controls .knob-label { max-inline-size: 100%; overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .synth-columns { grid-template-columns: minmax(0, 1fr); }
 }
@@ -538,19 +515,17 @@ input[type="range"] { accent-color: var(--accent); width: 100%; min-height: 1.55
   #scale-mode { max-inline-size: clamp(4.5rem, 16vw, 11rem); }
 }
 @container playing-module (max-height: 240px) {
-  :is([data-module="chord"], [data-module="arp"]) .module-main {
+  [data-module="chord"] .module-main {
     grid-template-columns: minmax(0, min(43%, 12rem)) minmax(0, 1fr);
   }
   [data-module="chord"] :is(.module-content, .chords) { display: contents; }
   [data-module="chord"] .matrix { grid-column: 1 / -1; }
-  [data-module="arp"] .module-content { display: contents; }
-  .arp-pads { grid-column: 1 / -1; align-self: start; margin-block-start: 0; }
   .display { gap: .2rem; }
   .harmony { font-size: clamp(.8rem, 2.5cqw, 1.35rem); }
   .sharp { min-inline-size: clamp(2rem, 6cqw, 2.75rem); }
 }
 @container playing-module (max-height: 160px) {
-  :is(.module-choice, .module-name, .display button, .arp-toggle, .arp-pad) {
+  :is(.module-choice, .module-name, .display button, .arp-toggle) {
     min-block-size: clamp(1.65rem, 28cqh, 2.75rem);
     padding-block: .125rem;
   }

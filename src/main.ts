@@ -2,7 +2,6 @@ import './surface.css';
 import './visuals/font.ts';
 import { mountInstrument } from './instrument-ui.ts';
 import { isLivePage } from './live-network.ts';
-import { mountLiveLinkForm } from './live-link-ui.ts';
 import { mountPerformanceVisual } from './visuals/performance-visual.ts';
 import { performanceAtlas } from './visuals/graphics/scenes/performance-atlas.ts';
 
@@ -123,9 +122,7 @@ function syncMobileLaunch(): void {
 
 if (!live) {
   document.querySelector<HTMLElement>('#pages-welcome')!.hidden = false;
-  document.querySelector<HTMLElement>('#download-live')!.hidden = false;
   document.querySelector<HTMLElement>('#live-help')!.hidden = false;
-  mountLiveLinkForm(document.querySelector<HTMLElement>('#alternate-live-link')!);
 }
 
 enter.textContent = standalone && !live ? 'Играть автономно' : 'Открыть инструмент';

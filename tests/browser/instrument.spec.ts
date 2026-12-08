@@ -17,6 +17,13 @@ async function open(page: Page) {
   await expect(page.locator('.graphic[data-renderer]')).toBeAttached();
 }
 
+async function armHarpArp(page: Page) {
+  const harp = page.locator('#lower-window');
+  await harp.getByRole('button', { name: 'Арпеджиатор', exact: true }).click();
+  await harp.getByRole('button', { name: 'Удерживать ноты арпеджиатора' }).click();
+  await harp.locator('.string').first().click();
+}
+
 async function euclidean(page: Page) {
   await page.locator('#lower-window .module-choice').click();
   await page.locator('#lower-module-options [data-kind="pulse"]').click();
@@ -74,7 +81,7 @@ test('photographs and plays the four main surfaces', async ({ page, browserName 
   const type = page.getByRole('slider', { name: 'Тип фильтра' });
   await type.press('Home');
   await type.press('ArrowRight');
-  await expect(type).toHaveAttribute('aria-valuetext', 'LP');
+  await expect(type).toHaveAttribute('aria-valuetext', 'LPF');
   await type.press('ArrowRight');
   await expect(type).toHaveAttribute('aria-valuetext', 'LP4');
   await page.getByRole('slider', { name: 'Резонанс' }).fill('11');
@@ -89,7 +96,7 @@ test('photographs and plays the four main surfaces', async ({ page, browserName 
   await expect(division).toHaveAttribute('aria-valuetext', '1/4');
   await screenshot(page, browserName + '-filter');
   await editorChannel(page, 'B').click();
-  await expect(type).toHaveAttribute('aria-valuetext', 'Bypass');
+  await expect(type).toHaveAttribute('aria-valuetext', 'LPF');
   await type.fill('3');
   await expect(type).toHaveAttribute('aria-valuetext', 'BP');
   await expect(depth).toHaveAttribute('aria-valuetext', '0');
@@ -105,6 +112,11 @@ test('photographs and plays the four main surfaces', async ({ page, browserName 
 
 test('full screen uses the whole instrument and has a visible exit', async ({ page }) => {
   await page.goto('/');
+  await page.locator('#live-help summary').click();
+  const download = page.locator('#live-help li').first().getByRole('link');
+  await expect(download).toHaveAttribute('download', '');
+  await expect(download).toHaveAttribute('href', /downloads\/webchordus%20Wi-Fi\.amxd$/);
+  await expect(page.locator('#live-help input')).toHaveCount(0);
   const supported = await page.evaluate(() => Boolean(document.fullscreenEnabled));
   await page.locator('#enter-fullscreen').click();
   await expect(page.locator('#back-to-launcher')).toBeInViewport();
@@ -146,8 +158,8 @@ test('compact landscape instrument switches modules without scrolling the page o
   const menu = page.locator('#lower-module-options');
   await expect(menu.locator('[aria-pressed="true"]')).toHaveText('Арфа');
   await menu.getByRole('button', { name: 'Арфа' }).press('ArrowDown');
-  await menu.getByRole('button', { name: 'Арпеджиатор' }).press('Enter');
-  await expect(picker).toHaveText('Арпеджиатор');
+  await menu.getByRole('button', { name: 'Euclidean' }).press('Enter');
+  await expect(picker).toHaveText('Euclidean');
   expect(await zoneSizes(page)).toEqual(sizes);
   await expect(picker).toBeFocused();
   await expect(menu).toBeHidden();
@@ -237,7 +249,7 @@ test('iPhone and iPad launch from the Home Screen in landscape', async ({ browse
       expect(wave.y + wave.height).toBeLessThanOrEqual(controls.y);
       await noOverflow(page);
       await screenshot(page, 'mobile-filter-' + width);
-      await page.locator('#tab-fx-ambience').tap();
+      await page.locator('#tab-fx-reverb').tap();
       await page.getByRole('button', { name: 'Reclock', exact: true }).tap();
       await expect(page.locator('#reverb-knobs').getByRole('slider')).toHaveCount(3);
       await noOverflow(page);
@@ -265,6 +277,7 @@ test('multitouch keeps chord and harp voices independent and a touch drag sets t
   await client.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
   await expect(visual(page)).toHaveAttribute('data-voices', '0');
   await page.locator('#tab-effects').click();
+  await page.getByRole('slider', { name: 'Тип фильтра' }).press('Home');
   const knob = await point('.filter-knobs .knob-control', 3);
   await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [knob] });
   await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...knob, y: knob.y - 32 }] });
@@ -272,14 +285,12 @@ test('multitouch keeps chord and harp voices independent and a touch drag sets t
   await expect(page.getByRole('slider', { name: 'Тип фильтра' })).toHaveAttribute('aria-valuetext', 'LP4');
 });
 
-test('Web MIDI routes change from shared to independent', async ({ page, browserName }) => {
+test('Web MIDI routes change from shared to independent and Arp releases its notes', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium');
   await page.addInitScript(() => {
     const packets: number[][] = [];
     Object.assign(window, { packets });
-    const editorChannel = (page: Page, channel: 'A' | 'B') =>
-  page.locator('#editor-channel').getByRole('button', { name: 'Канал ' + channel });
-const output = {
+    const output = {
       id: 'midi-test', name: 'MIDI test', state: 'connected',
       send: (bytes: number[]) => packets.push([...bytes]),
     };
@@ -299,8 +310,16 @@ const output = {
   await page.locator('#midi-routing [data-value="split"]').click();
   await expect(page.locator('#midi-lower-route')).toBeVisible();
   await page.locator('.string').first().press('Space');
-  const bytes = await page.evaluate(() => (window as Window & { packets: number[][] }).packets);
-  expect(bytes.map(packet => packet[0])).toEqual([0x90, 0x80, 0x91, 0x81]);
+  const bytes = () => page.evaluate(() => (window as Window & { packets: number[][] }).packets);
+  expect((await bytes()).map(packet => packet[0])).toEqual([0x90, 0x80, 0x91, 0x81]);
+  await armHarpArp(page);
+  expect(await bytes()).toHaveLength(4);
+  await page.locator('#transport-toggle').click();
+  await expect.poll(async () => (await bytes()).length).toBeGreaterThan(4);
+  await page.getByRole('button', { name: 'Арпеджиатор', exact: true }).click();
+  const arpBytes = (await bytes()).slice(4);
+  expect(arpBytes.filter(packet => packet[0] === 0x91).map(packet => packet[1]))
+    .toEqual(arpBytes.filter(packet => packet[0] === 0x81).map(packet => packet[1]));
 });
 
 test('Max web assets serve Atlas and reconnect approved phones', async ({ page }) => {
@@ -324,7 +343,7 @@ test('Max web assets serve Atlas and reconnect approved phones', async ({ page }
     const fontResponse = await page.request.get(new URL(font, url).href);
     expect(fontResponse.headers()['content-type']).toBe('font/woff2');
     expect((await fontResponse.body()).subarray(0, 4).toString()).toBe('wOF2');
-    for (const model of ['dub-resonator', 'nocturne']) {
+    for (const model of ['dub-resonator', 'nocturne', 'auto-wah', 'tape-stop', 'granular-freeze', 'spring-reverb']) {
       const asset = await page.request.get(new URL('faust/' + model + '-module.wasm', url).href);
       expect(asset.headers()['content-type']).toBe('application/wasm');
       expect((await asset.body()).subarray(0, 4)).toEqual(Buffer.from([0, 97, 115, 109]));
@@ -459,7 +478,7 @@ async function soundMeter(page: Page, fallback: boolean) {
 }
 
 for (const fallback of [false, true]) {
-  test('Nocturne uses both profiles on one channel through ' + (fallback ? 'ScriptProcessor' : 'AudioWorklet'),
+  test('Nocturne keeps one envelope per channel through ' + (fallback ? 'ScriptProcessor' : 'AudioWorklet'),
     async ({ page, browserName }) => {
       test.skip(browserName !== 'chromium');
       const meter = await soundMeter(page, fallback);
@@ -472,28 +491,19 @@ for (const fallback of [false, true]) {
       const b = page.locator('#synth-B-editor');
       const model = a.getByRole('combobox', { name: 'Инструмент A' });
       const release = a.getByRole('slider', { name: 'R', exact: true });
-      const chords = a.getByRole('button', { name: 'Аккорды', exact: true });
-      const pluck = a.getByRole('button', { name: 'Щипок', exact: true });
       await model.selectOption('nocturne');
       await expect(a.getByRole('slider', { name: 'Spread' })).toHaveValue('48');
-      await expect(chords).toHaveAttribute('aria-pressed', 'true');
+      await expect(a.locator('.envelope-profiles')).toHaveCount(0);
       await expect(release).toHaveValue('1500');
       await release.fill('1360');
-      await pluck.click();
-      await expect(release).toHaveValue('100');
-      await release.fill('170');
-      await release.locator('..').dblclick();
-      await expect(release).toHaveValue('100');
       await model.selectOption('classic');
-      await expect(release).toHaveValue('110');
+      await expect(release).toHaveValue('850');
       await model.selectOption('nocturne');
-      await expect(release).toHaveValue('100');
+      await expect(release).toHaveValue('1360');
       await editorChannel(page, 'B').click();
-      await expect(b.getByRole('button', { name: 'Щипок', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await b.getByRole('combobox', { name: 'Инструмент B' }).selectOption('nocturne');
       await expect(b.getByRole('slider', { name: 'R', exact: true })).toHaveValue('100');
       await editorChannel(page, 'A').click();
-      await chords.click();
       await expect(release).toHaveValue('1360');
 
       await page.locator('#audio').click();
@@ -505,24 +515,21 @@ for (const fallback of [false, true]) {
       await expect(page.locator('.graphic-chord')).toHaveText('Cmaj7');
       await expect.poll(() => meter.read('recent')).toBeGreaterThan(.015);
       await page.mouse.up();
-      await pluck.click();
       await expect.poll(() => meter.read('recent')).toBeGreaterThan(.005);
       await expect.poll(() => meter.read('recent')).toBeLessThan(.0001);
 
-      await chords.click();
       await meter.reset();
       await page.locator('#lower-window .string').first().click();
       await expect.poll(() => meter.read('peak')).toBeGreaterThan(.003);
-      await expect.poll(() => meter.read('recent'), { timeout: 650 }).toBeLessThan(.0001);
+      await expect.poll(() => meter.read('recent')).toBeGreaterThan(.005);
+      await expect.poll(() => meter.read('recent')).toBeLessThan(.0001);
 
-      await page.locator('#lower-window .module-choice').click();
-      await page.locator('#lower-module-options [data-kind="arp"]').click();
       await meter.reset();
-      await page.locator('#lower-window .arp-toggle').click();
+      await armHarpArp(page);
       await page.locator('#transport-toggle').click();
       await expect.poll(() => meter.read('peak')).toBeGreaterThan(.003);
       await page.locator('#transport-toggle').click();
-      await expect.poll(() => meter.read('recent'), { timeout: 1200 }).toBeLessThan(.0001);
+      await expect.poll(() => meter.read('recent'), { timeout: 4500, intervals: [100, 200, 300] }).toBeLessThan(.0001);
     });
 
   test('Dub Resonator plays through ' + (fallback ? 'ScriptProcessor' : 'AudioWorklet'), async ({ page, browserName }) => {
@@ -558,23 +565,21 @@ for (const fallback of [false, true]) {
     await page.mouse.up();
     await expect(page.locator('.graphic-chord')).toHaveText('Dm7');
     await expect.poll(() => meter('peak')).toBeGreaterThan(.003);
-    await page.locator('#lower-window .module-choice').click();
-    await page.locator('#lower-module-options [data-kind="arp"]').click();
     await expect.poll(() => meter('recent')).toBeLessThan(.0001);
     await resetMeter();
-    await page.locator('#lower-window .arp-toggle').click();
+    await armHarpArp(page);
     await page.locator('#transport-toggle').click();
     await expect.poll(() => meter('peak')).toBeGreaterThan(.003);
     await page.locator('#transport-toggle').click();
     await euclidean(page);
     await page.locator('#tab-effects').click();
     await editorChannel(page, 'B').click();
-    await page.locator('#tab-fx-ambience').click();
+    await page.locator('#tab-fx-delay').click();
     await page.locator('#delay-division').selectOption('0.75');
     await page.locator('#delay-knobs').getByRole('slider', { name: 'Mix' }).fill('28');
     await expect.poll(() => meter('recent')).toBeLessThan(.0001);
     await resetMeter();
-    await page.locator('#lower-window .arp-toggle').click();
+    await page.locator('#lower-window .pulse .arp-toggle').click();
     await page.locator('#transport-toggle').click();
     await expect.poll(() => meter('peak')).toBeGreaterThan(.003);
   });
@@ -583,7 +588,16 @@ for (const fallback of [false, true]) {
 test('Room, Reclock and Stereo Phaser retain separate settings per channel and insert', async ({ page, browserName }) => {
   await open(page);
   await page.locator('#tab-effects').click();
-  await page.locator('#tab-fx-ambience').click();
+  await page.locator('#tab-fx-delay').click();
+  await expect(page.getByRole('combobox', { name: 'Тип Delay' })).toHaveValue('ping-pong');
+  await expect(page.locator('#delay-type option[value="reverse"]')).toBeDisabled();
+  const throwButton = page.getByRole('button', { name: 'Throw' });
+  await throwButton.focus();
+  await page.keyboard.down('Space');
+  await expect(throwButton).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.up('Space');
+  await expect(throwButton).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#tab-fx-reverb').click();
   const room = page.getByRole('button', { name: 'Room', exact: true });
   const reclock = page.getByRole('button', { name: 'Reclock', exact: true });
   const reverb = page.locator('#reverb-knobs');
@@ -596,17 +610,28 @@ test('Room, Reclock and Stereo Phaser retain separate settings per channel and i
   await editorChannel(page, 'B').click();
   await expect(room).toHaveAttribute('aria-pressed', 'true');
   await reclock.click();
-  await expect(clock).toHaveValue('55');
+  await expect(clock).toHaveValue('80');
   await editorChannel(page, 'A').click();
   await expect(clock).toHaveValue('0');
   await room.click();
   await expect(reverb.getByRole('slider', { name: 'Уровень' })).toHaveValue('64');
   await reclock.click();
   await screenshot(page, browserName + '-reclock');
+  const spring = page.getByRole('button', { name: 'Spring', exact: true });
+  await spring.click();
+  await expect(page.locator('#fx-current')).toHaveText('Reverb · Spring');
+  await page.getByRole('slider', { name: 'Dwell', exact: true }).fill('70');
+  await editorChannel(page, 'B').click();
+  await spring.click();
+  await expect(page.getByRole('slider', { name: 'Dwell', exact: true })).toHaveValue('48');
+  await editorChannel(page, 'A').click();
+  await expect(page.getByRole('slider', { name: 'Dwell', exact: true })).toHaveValue('70');
 
   for (const [tab, depth] of [['FX1', '28'], ['FX2', '36'], ['FX3', '72']]) {
     await page.locator('#tab-fx-' + tab).click();
     await page.locator('#fx-' + tab + '-type').selectOption('phaser');
+    await expect(page.locator('#tab-fx-' + tab)).toHaveAttribute('data-loaded', '');
+    await expect(page.locator('#fx-current')).toHaveText(tab + ' · Stereo Phaser');
     const panel = page.locator('#fx-' + tab);
     await expect(panel.getByRole('slider', { name: 'Rate' })).toHaveValue('0.22');
     await panel.getByRole('slider', { name: 'Depth' }).fill(depth);
@@ -620,6 +645,81 @@ test('Room, Reclock and Stereo Phaser retain separate settings per channel and i
 });
 
 for (const fallback of [false, true]) {
+  test('new performance effects load through ' + (fallback ? 'ScriptProcessor' : 'AudioWorklet'), async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium');
+    await page.addInitScript(useFallback => {
+      const loaded = { worklets: [] as string[], scripts: 0 };
+      Object.assign(window, { newFx: loaded });
+      if (useFallback) {
+        Object.defineProperty(AudioContext.prototype, 'audioWorklet', { get: () => undefined });
+        const create = AudioContext.prototype.createScriptProcessor;
+        AudioContext.prototype.createScriptProcessor = function (...args) {
+          loaded.scripts++;
+          return create.apply(this, args);
+        };
+      } else {
+        window.AudioWorkletNode = class extends AudioWorkletNode {
+          constructor(...args: ConstructorParameters<typeof AudioWorkletNode>) {
+            super(...args);
+            loaded.worklets.push(args[1]);
+          }
+        };
+      }
+    }, fallback);
+    const meter = await soundMeter(page, false);
+    await open(page);
+    await page.locator('#audio').click();
+    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    const loaded = () => page.evaluate(() => (window as any).newFx as { worklets: string[]; scripts: number });
+    let scripts = (await loaded()).scripts;
+    async function verify(effect: string) {
+      if (fallback) await expect.poll(async () => (await loaded()).scripts).toBe(++scripts);
+      else await expect.poll(async () => (await loaded()).worklets).toContain('webchordus-' + effect);
+    }
+    await page.locator('#tab-effects').click();
+    await page.locator('#tab-fx-FX1').click();
+    await page.locator('#fx-FX1-type').selectOption('auto-wah');
+    await verify('auto-wah');
+    await page.getByRole('slider', { name: 'Sensitivity' }).fill('70');
+    await page.locator('#tab-fx-FX2').click();
+    await page.locator('#fx-FX2-type').selectOption('tape-stop');
+    await verify('tape-stop');
+    const stop = page.locator('#fx-FX2 .fx-hold');
+    await expect(stop).toHaveText('Stop');
+    await stop.focus();
+    await page.keyboard.down('Space');
+    await expect(stop).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#tab-fx-FX3').click();
+    await expect(stop).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.up('Space');
+    await page.locator('#fx-FX3-type').selectOption('granular-freeze');
+    await verify('granular-freeze');
+    const freeze = page.locator('#fx-FX3 .fx-hold');
+    await expect(freeze).toHaveText('Freeze');
+    await expect(page.getByRole('slider', { name: 'Grain' })).toHaveValue('60');
+    await page.getByRole('button', { name: 'Dm', exact: true }).press('Space');
+    await expect.poll(() => meter.read('peak')).toBeGreaterThan(.005);
+    await freeze.focus();
+    await page.keyboard.down('Space');
+    await expect(freeze).toHaveAttribute('aria-pressed', 'true');
+    await editorChannel(page, 'B').click();
+    await page.keyboard.up('Space');
+    await editorChannel(page, 'A').click();
+    await expect(freeze).toHaveAttribute('aria-pressed', 'false');
+    await freeze.focus();
+    await page.keyboard.down('Enter');
+    await page.locator('#tab-routing').click();
+    await expect(freeze).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.up('Enter');
+    await page.locator('#tab-effects').click();
+    await page.locator('#tab-fx-FX1').click();
+    await expect(page.getByRole('slider', { name: 'Sensitivity' })).toHaveValue('70');
+    await page.locator('#tab-fx-reverb').click();
+    await page.getByRole('button', { name: 'Spring', exact: true }).click();
+    await verify('spring-reverb');
+    await expect(page.locator('#reverb-status')).toBeHidden();
+  });
+
   test('Reclock starts in ' + (fallback ? 'ScriptProcessor' : 'AudioWorklet'), async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium');
     await page.addInitScript(useFallback => {
@@ -645,7 +745,7 @@ for (const fallback of [false, true]) {
     const observed = () => page.evaluate(() => (window as any).observed as { scripts: number; reclockWorklets: number });
     await open(page);
     await page.locator('#tab-effects').click();
-    await page.locator('#tab-fx-ambience').click();
+    await page.locator('#tab-fx-reverb').click();
     await page.locator('#audio').click();
     await expect(page.locator('#audio')).toHaveText('Звук включён');
     const before = await observed();
@@ -657,12 +757,12 @@ for (const fallback of [false, true]) {
   });
 }
 
-test('offline Reclock preserves the dry signal at zero mix and Phaser modulates in stereo', async ({ page }) => {
+test('Delay and the reverbs keep the direct path intact and Phaser modulates in stereo', async ({ page, browserName }) => {
   await page.goto('/');
   test.skip(!await page.evaluate(() => typeof OfflineAudioContext === 'function'));
   const bundle = await build({
     stdin: {
-      contents: "export { createStereoPhaser } from './phaser.ts'; export { createReverb, createReverbSettings } from './reverb.ts';",
+      contents: "export { createStereoPhaser } from './phaser.ts'; export { createReverb, createReverbSettings } from './reverb.ts'; export { createDelay } from './effects.ts'; export { createMasterLimiter } from './effect-mix.ts';",
       resolveDir: resolve('src'),
     },
     bundle: true, format: 'iife', globalName: 'PadEffects', write: false,
@@ -670,30 +770,63 @@ test('offline Reclock preserves the dry signal at zero mix and Phaser modulates 
       name: 'read-offline-audio-sources',
       setup(builder) {
         builder.onResolve({ filter: /^\.\// }, ({ path }) => path === './reclock-node.ts'
-          ? { path, external: true }
+          ? { path, namespace: 'reclock-test' }
           : { path, namespace: 'audio-source' });
         builder.onLoad({ filter: /.*/, namespace: 'audio-source' }, async ({ path }) => ({
           contents: await readFile(resolve('src', path), 'utf8'),
           loader: 'ts',
         }));
+        builder.onLoad({ filter: /.*/, namespace: 'reclock-test' }, () => ({
+          contents: 'export function createReclockNode(context) { const node = context.createDelay(); node.delayTime.value = .2; return { node, configure() {} }; }',
+        }));
       },
     }],
   });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  const result = await page.evaluate(async () => {
-    const { createStereoPhaser, createReverb, createReverbSettings } = (window as any).PadEffects;
-    const dryContext = new OfflineAudioContext(1, 4096, 48_000);
-    const pulse = dryContext.createConstantSource();
-    pulse.offset.value = 0.25;
-    const reverb = await createReverb(dryContext, pulse, async () =>
-      Object.assign(dryContext.createGain(), { start() {}, setParamValue() {} }), () => {});
-    const settings = createReverbSettings();
-    settings.mode = 'reclock';
-    settings.reclock.mix = 0;
-    reverb.update(settings);
-    reverb.output.connect(dryContext.destination);
-    pulse.start();
-    const dry = (await dryContext.startRendering()).getChannelData(0);
+  const result = await page.evaluate(async checkThrow => {
+    const { createStereoPhaser, createReverb, createReverbSettings, createDelay } = (window as any).PadEffects;
+    async function renderPath(type: 'delay' | 'room' | 'reclock' | 'spring', throwOnly = false) {
+      const offline = new OfflineAudioContext(2, 48_000 / 2, 48_000);
+      const pulse = offline.createConstantSource();
+      pulse.offset.value = 0;
+      pulse.offset.setValueAtTime(0.25, .05);
+      pulse.offset.setValueAtTime(0, .15);
+      const factory = async () => {
+        const wet = offline.createDelay();
+        wet.delayTime.value = .2;
+        return Object.assign(wet, { start() {}, setParamValue() {} });
+      };
+      if (type === 'delay') {
+        const delay = await createDelay(offline, pulse, factory);
+        delay.setLevel(100);
+        delay.output.connect(offline.destination);
+        if (throwOnly) {
+          void offline.suspend(.12).then(() => {
+            delay.setLevel(0);
+            return offline.resume();
+          });
+        }
+      } else {
+        let ready!: () => void;
+        const initialized = new Promise<void>(resolve => { ready = resolve; });
+        const reverb = await createReverb(offline, pulse, factory, () => {
+          if (reverb.status === 'ready') ready();
+        }, factory);
+        const settings = createReverbSettings();
+        settings.mode = type;
+        settings.room.level = settings.reclock.mix = settings.spring.level = 100;
+        reverb.update(settings);
+        if (type !== 'room') await initialized;
+        reverb.output.connect(offline.destination);
+      }
+      pulse.start();
+      return (await offline.startRendering()).getChannelData(0);
+    }
+    const delay = await renderPath('delay');
+    const thrown = checkThrow ? await renderPath('delay', true) : undefined;
+    const room = await renderPath('room');
+    const reclock = await renderPath('reclock');
+    const spring = await renderPath('spring');
 
     const context = new OfflineAudioContext(2, 48_000 * 3, 48_000);
     const tone = context.createOscillator();
@@ -715,13 +848,39 @@ test('offline Reclock preserves the dry signal at zero mix and Phaser modulates 
       for (let i = 0; i < 2400; i++) sum += (a[startA + i] - b[startB + i]) ** 2;
       return Math.sqrt(sum / 2400);
     };
+    const masterContext = new OfflineAudioContext(2, 24_000, 48_000);
+    const master = (window as any).PadEffects.createMasterLimiter(masterContext, masterContext.destination);
+    for (const frequency of [220, 330]) {
+      const osc = masterContext.createOscillator();
+      osc.frequency.value = frequency;
+      osc.connect(master);
+      osc.start();
+    }
+    const mixed = (await masterContext.startRendering()).getChannelData(0);
     return {
-      dryExact: dry.every(value => value === 0.25),
+      dryExact: [delay, room, reclock, spring].every(samples => samples.slice(3000, 7150).every(value => value === 0.25)),
+      delayTail: delay[14_880],
+      throwTail: thrown?.[14_880],
+      delayAfterThrow: thrown?.[19_200],
+      roomTail: room[15_360],
+      springTail: spring[15_360],
+      reclockTail: Math.max(...reclock.slice(15_000, 18_500).map(Math.abs)),
+      masterPeak: Math.max(...mixed.map(Math.abs)),
       stereo: rmsDelta(left, right, 24_000, 24_000),
       movement: rmsDelta(left, left, 24_000, 72_000),
     };
-  });
+  }, browserName === 'chromium');
   expect(result.dryExact).toBe(true);
+  expect(result.delayTail).toBeGreaterThan(.02);
+  if (browserName === 'chromium') {
+    expect(result.throwTail).toBeGreaterThan(.02);
+    expect(Math.abs(result.delayAfterThrow!)).toBeLessThan(.001);
+  }
+  expect(result.roomTail).toBeGreaterThan(.01);
+  expect(result.springTail).toBeGreaterThan(.01);
+  expect(result.reclockTail).toBeGreaterThan(.005);
+  expect(result.masterPeak).toBeGreaterThan(.65);
+  expect(result.masterPeak).toBeLessThan(.8913);
   expect(result.stereo).toBeGreaterThan(0.08);
   expect(result.movement).toBeGreaterThan(0.08);
 });
@@ -741,9 +900,7 @@ test('Atlas uses Canvas 2D with readable stationary states in reduced motion', a
   await screenshot(page, browserName + '-orbit-idle');
   await page.getByRole('button', { name: 'Dm', exact: true }).press('Space');
   await expect(page.locator('.graphic-chord')).toHaveText('Dm');
-  await page.locator('#lower-window .module-choice').click();
-  await page.locator('#lower-module-options [data-kind="arp"]').click();
-  await page.locator('#lower-window .arp-toggle').click();
+  await armHarpArp(page);
   await page.locator('#transport-toggle').click();
   await expect(page.locator('.graphic-step')).toHaveText(/^\d+$/);
   await screenshot(page, browserName + '-orbit-arp');
@@ -787,16 +944,14 @@ test('audio graph filters the intended bands and modulates only the configured c
       return Math.hypot(cos, sin) / 1200;
     }
     const spectrum = new OfflineAudioContext(2, 48_000 / 2, 48_000);
-    const editorChannel = (page: Page, channel: 'A' | 'B') =>
-  page.locator('#editor-channel').getByRole('button', { name: 'Канал ' + channel });
-const output = spectrum.createChannelMerger(2);
+    const output = spectrum.createChannelMerger(2);
     output.connect(spectrum.destination);
     const probes = [100, 1000, 4000];
     const modes = ['bandpass', 'lowpass4'];
     const curves = modes.map((type, channel) => {
       const source = spectrum.createGain();
       const stage = createFilter(spectrum, source);
-      const settings = { ...FILTER_DEFAULTS, type };
+      const settings = { ...FILTER_DEFAULTS, type, frequency: 1000 };
       stage.update(settings, 120);
       stage.output.connect(output, 0, channel);
       for (const frequency of probes) {
@@ -818,7 +973,7 @@ const output = spectrum.createChannelMerger(2);
       const tone = clock.createOscillator();
       tone.frequency.value = 1000;
       const stage = createFilter(clock, tone);
-      const settings = { ...FILTER_DEFAULTS, type: 'lowpass4', wave: 'square', depth: 1200 };
+      const settings = { ...FILTER_DEFAULTS, type: 'lowpass4', frequency: 1000, wave: 'square', depth: 1200 };
       stage.update(settings, 120);
       if (channel === 1) stage.setRate(settings, 60);
       stage.output.connect(clockOut, 0, channel);

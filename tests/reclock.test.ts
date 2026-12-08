@@ -24,17 +24,18 @@ function energy(samples: Float32Array, from: number, to: number) {
   return samples.subarray(from * sampleRate, to * sampleRate).reduce((sum, value) => sum + value * value, 0);
 }
 
-test('slower Reclock moves the delay network, holds samples and extends the tail', () => {
+test('slower Reclock holds samples and keeps a bounded onset and tail in real time', () => {
   assert.equal(reclockFrequency(0, sampleRate), 500);
   assert.equal(reclockFrequency(100, sampleRate), sampleRate);
   const full = render(100, 0.6, 4);
   const slow = render(20, 0.6, 4);
   const onset = (samples: Float32Array) => samples.findIndex(value => Math.abs(value) > 0.001) / sampleRate;
   assert.ok(onset(full.left) > 0.32 && onset(full.left) < 0.35);
-  assert.ok(onset(slow.left) > 1.25 && onset(slow.left) < 1.5);
-  assert.ok(energy(slow.left, 2, 4) > 1);
-  assert.ok(energy(full.left, 2, 4) < 1e-6);
-  const segment = slow.left.subarray(sampleRate * 2, sampleRate * 3);
+  assert.ok(onset(slow.left) > 0.34 && onset(slow.left) < 0.45);
+  assert.ok(energy(slow.left, 0.35, 0.8) > 0.1);
+  assert.ok(energy(slow.left, 1, 4) < 1e-4);
+  assert.ok(energy(full.left, 1, 4) < 1e-4);
+  const segment = slow.left.subarray(sampleRate * 0.4, sampleRate * 0.8);
   const held = segment.filter((value, i) => value !== 0 && value === segment[i - 1]).length;
   assert.ok(held / segment.filter(value => value !== 0).length > 0.9);
   assert.notDeepEqual(slow.left, slow.right);

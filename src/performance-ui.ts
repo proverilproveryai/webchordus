@@ -4,7 +4,7 @@ import {
 } from './instrument.ts';
 import { renderKnobs } from './module-knobs.ts';
 import { setupModulePicker } from './module-picker.ts';
-import type { Arpeggiator } from './arpeggiator.ts';
+import { ARP_MODES, type Arpeggiator } from './arpeggiator.ts';
 import type { EuclideanPulse } from './euclidean-pulse.ts';
 import { mountPulse } from './pulse-ui.ts';
 
@@ -75,25 +75,38 @@ export function mountPlayingWindow(
     compact.addEventListener('change', layout);
     layout();
   }
+  const arpControls = arp && mountArpControls(toolbar, arp, syncArps, releaseInputs);
   let current = initial;
   let view = mount(initial);
 
   function dispatch(input: PlayingInput, delay?: number): void {
     const previousHarmony = instrument.harmony;
-    play(instrument.dispatch(input), delay);
+    const events = instrument.dispatch(input);
+    if (current === 'harp' && arp?.armed) {
+      if (events.length) arp.handleNotes(events);
+      syncArps();
+    } else play(events, delay);
     if (instrument.harmony !== previousHarmony) onHarmonyChange();
   }
 
   function mount(kind: ModuleKind): ModuleView {
     picker?.showCurrent(kind);
     host.dataset.module = kind;
-    if (kind === 'harp') return mountHarp(content, knobs, instrument, dispatch);
-    if (kind === 'arp' && arp) return mountArpeggiator(content, knobs, instrument, arp, syncArps);
+    if (arpControls) arpControls.element.hidden = kind !== 'harp';
+    if (kind === 'harp') {
+      const harp = mountHarp(content, knobs, instrument, dispatch);
+      return {
+        releaseInputs() { arpControls?.releaseInputs(); harp.releaseInputs(); },
+        refresh() { arpControls?.refresh(); harp.refresh(); },
+      };
+    }
     if (kind === 'pulse' && pulse) return mountPulse(content, knobs, pulse, syncArps);
     return mountChords(content, knobs, instrument, dispatch);
   }
 
   function silence(keepArpArmed = false): void {
+    dispatch({ type: 'silence' });
+    releaseInputs();
     if (keepArpArmed) {
       arp?.stop();
       pulse?.stop();
@@ -101,8 +114,6 @@ export function mountPlayingWindow(
       arp?.setArmed(false);
       pulse?.setArmed(false);
     }
-    dispatch({ type: 'silence' });
-    releaseInputs();
     view.refresh();
   }
 
@@ -124,63 +135,45 @@ export function mountPlayingWindow(
   return { silence, releaseInputs, refresh: () => view.refresh() };
 }
 
-function mountArpeggiator(
-  host: HTMLElement, knobs: HTMLElement, instrument: Instrument, arp: Arpeggiator, sync: () => void,
-): ModuleView {
-  const template = document.querySelector<HTMLTemplateElement>('#arp-module-template')!;
-  host.replaceChildren(template.content.cloneNode(true));
-  const button = host.querySelector<HTMLButtonElement>('.arp-toggle')!;
-  const harmony = host.querySelector<HTMLOutputElement>('.harmony')!;
-  const pads = host.querySelector<HTMLElement>('.arp-pads')!;
-  const auto = pads.querySelector<HTMLButtonElement>('button')!;
-  const pitchPads = new Map<number, HTMLButtonElement>();
-
-  function refresh(): void {
-    if (harmony.value !== instrument.harmony.label) harmony.value = instrument.harmony.label;
+function mountArpControls(
+  toolbar: HTMLElement, arp: Arpeggiator, sync: () => void, releaseInputs: () => void,
+) {
+  const element = document.createElement('div');
+  element.className = 'harp-arp';
+  element.innerHTML = `
+    <button type="button" class="harp-arp-toggle" aria-label="Арпеджиатор" aria-pressed="false">Arp Off</button>
+    <button type="button" class="arp-hold" aria-label="Удерживать ноты арпеджиатора" aria-pressed="false">Hold</button>
+    <div class="harp-arp-knobs"></div>
+  `;
+  toolbar.insertBefore(element, toolbar.querySelector('.module-parameters'));
+  const button = element.querySelector<HTMLButtonElement>('.harp-arp-toggle')!;
+  const hold = element.querySelector<HTMLButtonElement>('.arp-hold')!;
+  function refresh() {
+    button.textContent = arp.armed ? 'Arp On' : 'Arp Off';
     button.setAttribute('aria-pressed', String(arp.armed));
-    auto.setAttribute('aria-pressed', String(arp.startPitch === undefined));
-    for (const [pitch, pad] of pitchPads) {
-      if (arp.availableStarts.includes(pitch)) continue;
-      if (document.activeElement === pad) auto.focus({ preventScroll: true });
-      pad.remove();
-      pitchPads.delete(pitch);
-    }
-    arp.availableStarts.forEach((pitch, index) => {
-      let pad = pitchPads.get(pitch);
-      if (!pad) {
-        pad = document.createElement('button');
-        pad.type = 'button';
-        pad.className = 'arp-pad';
-        pad.textContent = nameOfPitch(pitch);
-        pad.addEventListener('click', () => selectStart(pitch));
-        pitchPads.set(pitch, pad);
-      }
-      pad.setAttribute('aria-pressed', String(arp.startPitch === pitch));
-      const next = pads.children[index + 1] ?? null;
-      if (pad !== next) pads.insertBefore(pad, next);
-    });
+    hold.setAttribute('aria-pressed', String(arp.hold));
+    hold.disabled = !arp.armed;
   }
-
-  function selectStart(pitch?: number): void {
-    arp.selectStart(pitch);
-    sync();
-    refresh();
-  }
-
-  auto.addEventListener('click', () => selectStart());
   button.addEventListener('click', () => {
+    releaseInputs();
     arp.setArmed(!arp.armed);
     sync();
     refresh();
   });
+  hold.addEventListener('click', () => {
+    arp.setHold(!arp.hold);
+    sync();
+    refresh();
+  });
+  const knobs = element.querySelector<HTMLElement>('.harp-arp-knobs')!;
   const cancelKnobs = renderKnobs(knobs, arp.settings, [
-    { key: 'direction', reset: 0, label: 'Направление', compactLabel: 'Ход', min: 0, max: 2, labels: ['↑', '↓', '↑↓'] },
-    { key: 'octaves', reset: 1, label: 'Октавы', min: 1, max: 3 },
-    { key: 'division', reset: 1, label: 'Деление', min: 0, max: 3, labels: ['1/4', '1/8', '1/16', '1/8 триоль'] },
-    { key: 'gate', reset: 50, label: 'Gate, %', min: 10, max: 90 },
+    { key: 'direction', reset: 0, label: 'Режим Arp', compactLabel: 'Режим', min: 0, max: ARP_MODES.length - 1, labels: ARP_MODES },
+    { key: 'octaves', reset: 1, label: 'Октавы Arp', compactLabel: 'Октавы', min: 1, max: 3 },
+    { key: 'division', reset: 1, label: 'Деление Arp', compactLabel: 'Деление', min: 0, max: 3, labels: ['1/4', '1/8', '1/16', '1/8 триоль'] },
+    { key: 'gate', reset: 50, label: 'Gate, %', compactLabel: 'Gate', min: 10, max: 90 },
   ], sync);
   refresh();
-  return { refresh, releaseInputs: cancelKnobs };
+  return { element, refresh, releaseInputs: cancelKnobs };
 }
 
 function playingButtons(dispatch: Dispatch, paint: () => void) {
@@ -436,9 +429,7 @@ function mountHarp(
   }
   const cancelKnobs = renderKnobs(knobs, instrument.harpSettings, [
     { key: 'octave', reset: 0, label: 'Октава', min: -2, max: 0 },
-    { key: 'velocity', reset: DEFAULT_VELOCITY, label: 'Velocity', compactLabel: 'Сила', min: 1, max: 127 },
     { key: 'octaves', reset: 4, label: 'Октавы', min: 1, max: 4 },
-    { key: 'order', reset: 0, label: 'Порядок', compactLabel: 'Ход', min: 0, max: 1, labels: ['Прямой', 'Обратный'] },
   ], refresh);
   refresh();
 

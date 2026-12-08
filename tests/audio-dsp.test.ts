@@ -69,6 +69,90 @@ test('the compiled stereo delay produces crossed repeats and feeds a separate st
 
 const rms = (values: Float32Array) => Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length);
 
+async function stereoEffect(name: string) {
+  const dsp = await compile(name);
+  const input = [new Float32Array(blockSize), new Float32Array(blockSize)];
+  const output = [new Float32Array(blockSize), new Float32Array(blockSize)];
+  let frame = 0;
+  return {
+    set(key: string, value: number) { dsp.setParamValue('/webchordus-' + name + '/' + key, value); },
+    render(blocks: number, source = (_time: number) => 0, right = 0.5) {
+      const stereo = output.map(() => new Float32Array(blockSize * blocks));
+      for (let block = 0; block < blocks; block++) {
+        for (let i = 0; i < blockSize; i++, frame++) {
+          input[0][i] = source(frame / sampleRate);
+          input[1][i] = input[0][i] * right;
+        }
+        dsp.compute(input, output);
+        for (const [channel, samples] of output.entries()) {
+          assert.ok(samples.every(sample => Number.isFinite(sample) && Math.abs(sample) < 8));
+          stereo[channel].set(samples, block * blockSize);
+        }
+      }
+      return stereo;
+    },
+  };
+}
+
+test('stereo Auto-Wah follows attacks on both channels', async () => {
+  const effect = await stereoEffect('auto-wah');
+  const chord = (time: number) => Math.sin(2 * Math.PI * 440 * time) + 0.5 * Math.sin(2 * Math.PI * 880 * time);
+  const processed = effect.render(24, time => 0.28 * chord(time));
+  const left = processed[0].slice(-8192);
+  const right = processed[1].slice(-8192);
+  assert.ok(rms(left) > .025);
+  assert.ok(Math.abs(rms(left) / rms(right) - 2) < .01);
+  effect.set('depth', 0);
+  const neutral = effect.render(24, time => 0.28 * chord(time))[0].slice(-8192);
+  const color = (audio: Float32Array) => spectralPower(audio, 880) / spectralPower(audio, 440);
+  assert.ok(Math.abs(color(left) - color(neutral)) > .07);
+});
+
+test('Tape Stop slows audio, stops and resumes on release', async () => {
+  const effect = await stereoEffect('tape-stop');
+  const tone = (time: number) => 0.4 * Math.sin(2 * Math.PI * 440 * time);
+  const normal = effect.render(65, tone)[0].slice(-8192);
+  assert.ok(rms(normal) > .2);
+  effect.set('stop', 1);
+  const stopped = effect.render(90, tone)[0];
+  assert.ok(rms(stopped.slice(4096, 8192)) > .05);
+  assert.ok(spectralPower(stopped.slice(5000, 12000), 440) < .1 * spectralPower(normal, 440));
+  assert.ok(rms(stopped.slice(-8192)) < .001);
+  effect.set('stop', 0);
+  const resumed = effect.render(35, tone)[0].slice(-8192);
+  assert.ok(Math.abs(rms(resumed) - rms(normal)) < .02);
+});
+
+test('Freeze captures only incoming history, holds it and fades it upon release', async () => {
+  const effect = await stereoEffect('granular-freeze');
+  effect.set('freeze', 1);
+  assert.equal(rms(effect.render(24)[0]), 0);
+  effect.set('freeze', 0);
+  const playing = effect.render(55, time => 0.5 * Math.sin(2 * Math.PI * 440 * time));
+  assert.ok(rms(playing[0]) < .001);
+  effect.set('freeze', 1);
+  const [left, right] = effect.render(120);
+  assert.ok(rms(left.slice(-8192)) > .06);
+  assert.ok(Math.abs(rms(left) / rms(right) - 2) < .02);
+  effect.set('freeze', 0);
+  const released = effect.render(64)[0];
+  assert.ok(rms(released.slice(0, 1024)) > .02);
+  assert.ok(rms(released.slice(-8192)) < .00001);
+  effect.set('freeze', 1);
+  assert.ok(rms(effect.render(30)[0]) < .00001);
+});
+
+test('Spring has a bounded stereo tail with a hot input', async () => {
+  const effect = await stereoEffect('spring-reverb');
+  effect.set('dwell', 1);
+  effect.set('tone', 1);
+  effect.render(30, time => 1.2 * Math.sin(2 * Math.PI * 660 * time), 1);
+  const [left, right] = effect.render(160);
+  assert.ok(rms(left.slice(1500, 5000)) > .005);
+  assert.ok(rms(left.slice(-4096)) < rms(left.slice(1500, 5000)) * .15);
+  assert.ok(rms(left.map((value, index) => value - right[index])) > .005);
+});
+
 test('Vintage Poly plays a chord, adds controllable sub and PWM, and releases every voice', async () => {
   const dsp = await compile('vintage-poly');
   const output = [new Float32Array(blockSize)];

@@ -8,7 +8,7 @@ import type { NoteEvent } from '../src/instrument.ts';
 
 const attack = (voice: string, note = 60): Extract<NoteEvent, { type: 'noteOn' }> =>
   ({ type: 'noteOn', window: 'upper', voice, note, velocity: 90, timbre: 'harp' });
-const shape = voiceShape(createPatch(), 'upper');
+const shape = voiceShape(createPatch('A'));
 
 function fixture(blockDuration = 0) {
   const writes: Array<{ voice: number; values: VoiceParameters; at: number }> = [];
@@ -95,10 +95,8 @@ test('a full held bank steals the oldest active voice and silence clears the oth
 
 test('short taps and arpeggiator gates complete attack and decay for every model', () => {
   for (const model of MODELS) {
-    const patch = createPatch();
-    patch.model = model;
-    const chord = voiceShape(patch, 'upper');
-    const pluck = voiceShape(patch, 'lower');
+    const chord = voiceShape({ ...createPatch('A'), model });
+    const pluck = voiceShape({ ...createPatch('B'), model });
     const { bank, writes, cuts } = fixture();
     bank.attack(attack('tap'), 1, 0, chord);
     bank.releaseHeld('tap', 1.001);
@@ -115,16 +113,15 @@ test('short taps and arpeggiator gates complete attack and decay for every model
   }
 });
 
-test('the same channel can keep independent envelopes for both parts and each model', () => {
-  const patch = createPatch();
-  patch.model = 'nocturne';
-  const playing = voiceShape(patch, 'upper');
-  patch.envelopes.upper.nocturne.release = 1220;
-  patch.envelopes.lower.nocturne.release = 85;
+test('each channel starts with its own ADSR and stores it per model', () => {
+  const a = createPatch('A');
+  const b = createPatch('B');
+  a.model = b.model = 'nocturne';
+  const playing = voiceShape(a);
+  a.envelopes.nocturne.release = 1220;
   assert.equal(playing.tail, 1.5);
-  assert.equal(voiceShape(patch, 'upper').tail, 1.22);
-  assert.equal(voiceShape(patch, 'lower').tail, .085);
-  patch.model = 'classic';
-  assert.equal(voiceShape(patch, 'upper').tail, .85);
-  assert.equal(voiceShape(createPatch(), 'lower').tail, .11);
+  assert.equal(voiceShape(a).tail, 1.22);
+  assert.equal(voiceShape(b).tail, .1);
+  a.model = 'classic';
+  assert.equal(voiceShape(a).tail, .85);
 });

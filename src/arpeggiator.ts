@@ -1,4 +1,4 @@
-import { DEFAULT_VELOCITY, type PlayingWindow } from './instrument.ts';
+import { DEFAULT_VELOCITY, type NoteEvent, type PlayingWindow } from './instrument.ts';
 import type { TransportSnapshot } from './transport.ts';
 import type { ArpStep } from './performance-events.ts';
 
@@ -7,19 +7,18 @@ import { LOOKAHEAD_MS, nextGridStep, type NoteAttack, type NoteRelease, type Seq
 export const ARP_DIVISIONS = [1, 0.5, 0.25, 1 / 3] as const;
 type Step = { index: number; at: number; until: number; attack: NoteAttack; release: NoteRelease; cancelAudio: () => void };
 
-export function arpStartPitches(chord: readonly number[], scale: readonly number[]): number[] {
-  const classes = new Set([...chord].sort((a, b) => a - b).map(note => note % 12));
-  return [...classes].filter(pitch => scale.includes(pitch));
-}
+export const ARP_MODES = ['Up', 'Down', 'Inclusive', 'Exclusive', 'Random', 'Walk', 'Pattern', 'Order'] as const;
 
-export function arpPitches(chord: readonly number[], octaves: number, direction: number, start?: number): number[] {
-  const pitched = Array.from({ length: octaves }, (_, octave) => chord.map(note => note + octave * 12)).flat();
-  const notes = [...new Set(pitched)].sort((a, b) => a - b);
-  const pattern = direction === 1 ? notes.reverse()
-    : direction === 2 ? notes.concat(notes.slice(1, -1).reverse()) : notes;
-  if (start === undefined) return pattern;
-  const index = pattern.findIndex(note => note % 12 === start);
-  return index > 0 ? pattern.slice(index).concat(pattern.slice(0, index)) : pattern;
+export function arpPitches(input: readonly number[], octaves: number, mode: number): number[] {
+  const notes = [...new Set(Array.from({ length: octaves }, (_, octave) =>
+    input.map(note => note + octave * 12).filter(note => note <= 127)).flat())];
+  if (mode === 7) return notes;
+  notes.sort((a, b) => a - b);
+  if (notes.length < 2) return notes;
+  if (mode === 1) return notes.reverse();
+  if (mode === 2) return notes.concat([...notes].reverse());
+  if (mode === 3) return notes.concat(notes.slice(1, -1).reverse());
+  return notes;
 }
 
 export class Arpeggiator {
@@ -33,9 +32,14 @@ export class Arpeggiator {
   private firstStep?: number;
   private lastStep?: number;
   private serial = 0;
-  private chord: readonly number[] = [];
-  private pitches: readonly number[] = [];
-  private selectedPitch?: number;
+  private held = new Map<string, number>();
+  private latched: number[] = [];
+  private notes: readonly number[] = [];
+  private holdEnabled = false;
+  private sequence: number[] = [];
+  private sequenceMode?: number;
+  private sequenceOctaves?: number;
+  private randomStep?: { index: number; position: number };
   private restartRequested = false;
   private pending?: Step;
   private active?: Step;
@@ -47,27 +51,63 @@ export class Arpeggiator {
   }
 
   get armed(): boolean { return this.enabled; }
-  get startPitch(): number | undefined { return this.selectedPitch; }
-  get availableStarts(): readonly number[] { return this.pitches; }
+  get hasNotes(): boolean { return this.notes.length > 0; }
+  get hold(): boolean { return this.holdEnabled; }
 
-  setHarmony(chord: readonly number[], scale: readonly number[]): void {
-    const changed = chord.length !== this.chord.length || chord.some((note, index) => note !== this.chord[index]);
-    this.chord = chord;
-    this.pitches = arpStartPitches(chord, scale);
-    if (this.selectedPitch === undefined) return;
-    if (!this.pitches.includes(this.selectedPitch)) this.selectStart(undefined);
-    else if (changed) this.restartRequested = true;
+  setHold(enabled: boolean): void {
+    this.holdEnabled = enabled;
+    this.latched = enabled ? [...new Set(this.held.values())] : [];
+    this.updateNotes();
   }
 
-  selectStart(pitch: number | undefined): void {
-    if (pitch !== undefined && !this.pitches.includes(pitch)) return;
-    this.selectedPitch = pitch;
+  handleNotes(events: readonly NoteEvent[]): void {
+    if (!this.held.size && events.some(event => event.type === 'noteOn')) this.latched = [];
+    for (const event of events) {
+      if (event.type === 'noteOff') this.held.delete(event.voice);
+      else {
+        this.held.set(event.voice, event.note);
+        if (this.holdEnabled && !this.latched.includes(event.note)) this.latched.push(event.note);
+      }
+    }
+    this.updateNotes();
+  }
+
+  private updateNotes(): void {
+    const notes = this.holdEnabled ? this.latched : [...new Set(this.held.values())];
+    if (notes.length === this.notes.length && notes.every((note, index) => note === this.notes[index])) return;
+    this.notes = [...notes];
+    this.sequenceMode = undefined;
     this.restartRequested = true;
+    if (!this.notes.length) this.stop();
   }
 
   setArmed(enabled: boolean): void {
     this.enabled = enabled;
-    if (!enabled) this.stop();
+    if (!enabled) {
+      this.held.clear();
+      this.setHold(false);
+      this.stop();
+    }
+  }
+
+  private noteFor(index: number): number {
+    const { direction, octaves } = this.settings;
+    if (this.sequenceMode !== direction || this.sequenceOctaves !== octaves) {
+      const notes = arpPitches(this.notes, octaves, direction);
+      this.sequence = direction === 6 ? Array.from({ length: 16 }, () => notes[Math.floor(Math.random() * notes.length)]) : notes;
+      this.sequenceMode = direction;
+      this.sequenceOctaves = octaves;
+      this.randomStep = undefined;
+    }
+    if (direction !== 4 && direction !== 5) return this.sequence[(index - (this.firstStep ?? index)) % this.sequence.length];
+    const count = this.sequence.length;
+    const previous = this.randomStep;
+    if (previous?.index === index) return this.sequence[previous.position];
+    const roll = Math.random();
+    const position = direction === 4 ? Math.floor(roll * count)
+      : previous ? Math.max(0, Math.min(count - 1, previous.position + (roll < .25 ? -1 : roll < .5 ? 0 : 1))) : 0;
+    this.randomStep = { index, position };
+    return this.sequence[position];
   }
 
   refreshPendingAudio(now: number): void {
@@ -83,11 +123,12 @@ export class Arpeggiator {
     }
     this.firstStep = this.lastStep = this.revision = this.division = undefined;
     this.restartRequested = false;
+    this.randomStep = undefined;
   }
 
   update(transport: TransportSnapshot, now: number): number | undefined {
     if (transport.state === 'lost') this.setArmed(false);
-    if (!this.armed || transport.state !== 'playing' || this.chord.length === 0) {
+    if (!this.armed || transport.state !== 'playing' || this.notes.length === 0) {
       this.stop();
       return;
     }
@@ -99,18 +140,16 @@ export class Arpeggiator {
       this.division = division;
     }
 
-    this.sendDue(now);
     if (this.restartRequested) {
       this.cancelPending();
       this.firstStep = undefined;
       this.restartRequested = false;
     }
+    this.sendDue(now);
     const { index, at, msPerBeat } = nextGridStep(transport, division, now, this.lastStep);
     const insideLoop = !transport.loop || index * division < transport.loop.start + transport.loop.length - 1e-7;
     if (at - now <= LOOKAHEAD_MS && insideLoop) {
-      const firstStep = this.firstStep ?? index;
-      const pitches = arpPitches(this.chord, this.settings.octaves, this.settings.direction, this.selectedPitch);
-      const note = pitches[(index - firstStep) % pitches.length];
+      const note = this.noteFor(index);
       const duration = division * msPerBeat * this.settings.gate / 100;
       this.prepare(index, note, at, duration);
       this.sendDue(now);
