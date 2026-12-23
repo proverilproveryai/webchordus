@@ -363,7 +363,7 @@ void testBitwigLoopSamplePositionCatchesUp()
     program.division = 2;
     check(performance.submitArp(program), "could not arm Arp in Bitwig loop");
     Transport observed;
-    const auto block = [&](double beat, int sample, double bpm = tempo) {
+    const auto block = [&](double beat, int sample, double bpm = 110) {
         Transport clock;
         clock.valid = clock.playing = clock.hasSample = true;
         clock.beat = beat;

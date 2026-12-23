@@ -1,6 +1,6 @@
 #pragma once
 
-#include "performance.hpp"
+#include "hardware.hpp"
 
 #include <array>
 #include <filesystem>
@@ -9,6 +9,7 @@
 
 namespace webchordus {
 struct Settings {
+    Routing routing;
     std::array<int, defaultMidiChannels.size()> channels = defaultMidiChannels;
     bool lanEnabled = false;
     std::string pairedDigest;
@@ -17,7 +18,7 @@ struct Settings {
 
 class Bridge {
 public:
-    explicit Bridge(Performance& performance);
+    explicit Bridge(Performance& performance, Hardware& hardware);
     ~Bridge();
     std::string open(const std::filesystem::path& assets);
     Settings settings() const;

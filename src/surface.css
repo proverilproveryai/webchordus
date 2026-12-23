@@ -1227,7 +1227,31 @@ button.primary:enabled, #live-pair:enabled {
 .vst3-settings-header h2, .vst3-connection p { margin: 0; }
 #vst3-settings #panel-routing { height: auto; overflow: visible; padding: 0; border: 0; }
 #vst3-settings .signal-route { grid-template-columns: minmax(0, 1fr) minmax(80px, 1fr); min-height: 0; }
-#vst3-settings .signal-midi { grid-template-columns: minmax(0, 1fr); }
+#vst3-settings #panel-routing .signal-midi {
+  grid-template-columns: minmax(60px, 1fr) auto auto;
+  align-items: center;
+  min-width: 0;
+}
+#vst3-settings .signal-route { grid-template-columns: minmax(76px, 1fr) minmax(250px, 2.6fr); }
+#vst3-settings .signal-midi > select { grid-column: 1 / -1; width: 100%; min-width: 0; }
+#vst3-settings label:has(input[type=checkbox]) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  cursor: pointer;
+}
+#vst3-settings input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--blue); }
+#vst3-settings .hardware-midi { display: grid; width: 100%; gap: 8px; min-width: 0; }
+.hardware-midi fieldset { display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.hardware-midi legend { overflow-wrap: anywhere; max-width: 100%; }
+.hardware-confirm { border: var(--line); padding: 8px; }
+.hardware-confirm button { margin: 8px 8px 0 0; }
+.hardware-midi p { margin: 0; font-size: .85rem; }
+#vst3-settings .vst3-settings-header { position: sticky; top: -1px; background: var(--paper); z-index: 1; }
+@media (max-width: 410px) {
+  #vst3-settings .signal-route { grid-template-columns: minmax(0, 1fr); }
+}
 .vst3-connection { display: grid; gap: 10px; min-width: 0; }
 .vst3-connection :is(p, output) { overflow-wrap: anywhere; }
 .vst3-connection-status { display: flex; align-items: center; gap: .55em; }

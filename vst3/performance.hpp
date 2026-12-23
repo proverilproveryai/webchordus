@@ -188,6 +188,8 @@ public:
     int getChannel(int part) const { return channels[part].load(std::memory_order_acquire); }
     void setChannel(int part, int value) { channels[part].store(value, std::memory_order_release); }
 
+    void setDaw(int part, bool value) { daw[part].store(value); }
+
     void setOutputMode(int mode)
     {
         if (outputMode.exchange(mode, std::memory_order_acq_rel) != mode) flush();
@@ -489,6 +491,7 @@ private:
         bool tapRelease = false;
         std::uint64_t attackFrame = 0;
         bool manualDrum = false;
+        bool routed = false;
     };
 
     // Manual attacks and releases also work with no valid host tempo.
@@ -611,7 +614,8 @@ private:
     void attack(Voice& voice, int offset, Send& send, Sound& sound)
     {
         auto& destination = notes[voice.channel][voice.note];
-        const bool newAttack = destination.count == 0;
+        voice.routed = daw[voice.part].load();
+        const bool newAttack = voice.routed && destination.count == 0;
         if (newAttack) {
             destination.id = nextNoteId;
             nextNoteId = nextNoteId == -1000 ? -10000 : nextNoteId + 1;
@@ -620,7 +624,7 @@ private:
 #ifdef WEBCHORDUS_ARP_TRACE
         traceArp(voice, offset, destination.id, true, newAttack, newAttack && destination.sent, blockTrace.reason);
 #endif
-        ++destination.count;
+        if (voice.routed) ++destination.count;
         voice.sounding = true;
         voice.attackFrame = processedFrames + offset;
         if (&voice == &arpVoice) arpEvents.push({audioGeneration, voice.key, arpIndex,
@@ -639,6 +643,7 @@ private:
                 voice.soundReleased = true;
             }
             auto& destination = notes[voice.channel][voice.note];
+            if (!voice.routed) { voice = {}; return; }
             const bool attempted = destination.count == 1 && destination.sent;
             const bool sent = attempted && send(OutputNote{false, voice.part, voice.channel, voice.note, 0, destination.id, offset});
 #ifdef WEBCHORDUS_ARP_TRACE
@@ -673,6 +678,7 @@ private:
     Queue<Transport, 128> snapshots;
     std::atomic<int> channels[defaultMidiChannels.size()]{
         {defaultMidiChannels[0]}, {defaultMidiChannels[1]}, {defaultMidiChannels[padboardPart]}};
+    std::atomic<bool> daw[3]{{true},{true},{true}};
     std::atomic<int> outputMode{0};
     std::atomic<std::uint32_t> generation{0};
     std::array<std::array<Destination, 128>, 16> notes{};

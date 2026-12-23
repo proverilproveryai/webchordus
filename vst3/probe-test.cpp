@@ -1,3 +1,4 @@
+#include "hardware.hpp"
 #include "base/source/fstreamer.h"
 #include "pluginterfaces/base/funknownimpl.h"
 #include "public.sdk/source/common/memorystream.h"
@@ -140,13 +141,13 @@ void testProductState(const char* path)
     Host host(path);
     auto& component = host.stateComponent();
     const std::string digest(64, 'a');
-    const auto verify = [&](std::array<int32, 3> expected, bool paired) {
+    const auto verify = [&](std::array<int32, 3> expected, bool paired, bool custom = false) {
         MemoryStream saved;
         check(component.getState(&saved) == kResultOk && saved.seek(0, IBStream::kIBSeekSet, nullptr) == kResultOk,
             "Could not read saved VST3 state");
         IBStreamer io(&saved, kLittleEndian);
         int32 version, upper, lower, lan, length, mode, padboard;
-        check(io.readInt32(version) && version == 3 && io.readInt32(upper) && io.readInt32(lower) &&
+        check(io.readInt32(version) && version == 4 && io.readInt32(upper) && io.readInt32(lower) &&
             io.readInt32(lan) && lan == 0 && io.readInt32(length) && length == (paired ? 64 : 0),
             "Unexpected VST3 state header");
         if (paired) {
@@ -155,18 +156,29 @@ void testProductState(const char* path)
         }
         check(io.readInt32(mode) && io.readInt32(padboard) &&
             std::array<int32, 3>{upper, lower, padboard} == expected, "Wrong restored MIDI channels");
+        webchordus::Routing routes;
+        check(routes.load(io), "Invalid routing extension");
+        for (auto r : routes.routes) check(!r.hardware, "Unexpected active device");
+        for (auto s : routes.sync) check(!s.uid, "Unexpected sync output");
+        check(routes.routes[1].uid == (custom ? -42 : 0) && routes.routes[1].daw == !custom,
+              "Wrong restored destination");
     };
     const auto restore = [&](int32 version, int32 upper, int32 lower, int32 padboard, bool valid = true) {
         MemoryStream saved;
         IBStreamer io(&saved, kLittleEndian);
+        webchordus::Routing routes;
+        routes.routes[1] = {-42,false,false};
         check(io.writeInt32(version) && io.writeInt32(upper) && io.writeInt32(lower) &&
             io.writeInt32(0) && io.writeInt32(64) && io.writeRaw(digest.data(), 64) == 64 &&
-            (version == 1 || io.writeInt32(0)) && (version != 3 || io.writeInt32(padboard)) &&
+            (version == 1 || io.writeInt32(0)) && (version < 3 || io.writeInt32(padboard)) &&
+            (version < 4 || routes.save(io)) &&
             saved.seek(0, IBStream::kIBSeekSet, nullptr) == kResultOk, "Could not prepare VST3 state");
         check((component.setState(&saved) == kResultOk) == valid, "Unexpected result restoring VST3 state");
     };
 
     verify({1, 2, 0}, false);
+    restore(4, 5, 6, 15);
+    verify({5, 6, 15}, true, true);
     restore(1, 0, 1, 0);
     verify({0, 1, 0}, true);
     restore(2, 7, 9, 0);

@@ -123,7 +123,7 @@ struct Bridge::Impl {
         int retriggerEdit = 0;
     };
 
-    explicit Impl(Performance& engine) : performance(engine), editorKey(secret()) {}
+    explicit Impl(Performance& engine, Hardware& output) : performance(engine), hardware(output), editorKey(secret()) {}
 
     ~Impl()
     {
@@ -134,6 +134,7 @@ struct Bridge::Impl {
     }
 
     Performance& performance;
+    Hardware& hardware;
     const std::string editorKey;
     std::filesystem::path assets;
     mutable std::mutex mutex;
@@ -240,6 +241,7 @@ struct Bridge::Impl {
     {
         if (active == client) return;
         performance.flush();
+        hardware.silence();
         active = client;
     }
 
@@ -334,8 +336,35 @@ struct Bridge::Impl {
             return;
         }
 #endif
-        if (type == "silence") {
+        if (type == "route" || type == "sync") {
+            int uid, flags;
+            if (!integer(message[@"uid"], INT32_MIN, INT32_MAX, uid) ||
+                !integer(message[@"flags"], 0, 3, flags)) return;
+            auto& routing = config.routing;
+            if (type == "route") {
+                int part;
+                if (!integer(message[@"part"], 0, padboardPart, part) || (!uid && (flags & 2))) return;
+                routing.routes[part] = {uid, bool(flags & 1), bool(flags & 2)};
+                performance.setDaw(part, flags & 1);
+            } else {
+                if (!uid) return;
+                Sync* slot = nullptr;
+                for (auto& s : routing.sync) {
+                    if (s.uid == uid) { slot = &s; break; }
+                    if (!s.uid) slot = &s;
+                }
+                if (!slot) return;
+                *slot = {flags ? uid : 0, bool(flags & 1), bool(flags & 2)};
+            }
+            hardware.configure(routing);
             performance.flush();
+            status(connection,client);
+            return;
+        }
+        if (type == "silence" || type == "allNotesOff") {
+            performance.flush();
+            hardware.silence();
+            if (type == "allNotesOff") hardware.allNotesOff();
             return;
         }
         if (type == "retrigger") {
@@ -427,7 +456,20 @@ struct Bridge::Impl {
 
     void status(mg_connection* connection, Client client, bool takeAccepted = false)
     {
+        NSMutableArray* routes = [NSMutableArray array];
+        NSMutableArray* ports = [NSMutableArray array];
+        NSMutableArray* sync = [NSMutableArray array];
+        if (client.role != Role::guest) {
+            for (auto r : config.routing.routes)
+                [routes addObject:@{@"uid": @(r.uid), @"daw": @(r.daw), @"hardware": @(r.hardware)}];
+            for (auto s : config.routing.sync) if (s.uid)
+                [sync addObject:@{@"uid": @(s.uid), @"clock": @(s.clock), @"transport": @(s.transport)}];
+            for (const auto& p : hardware.devices())
+                [ports addObject:@{@"uid": @(p.uid), @"name": string(p.name), @"status": string(p.status),
+                    @"syncing": @(p.syncing)}];
+        }
         send(connection, @{
+            @"routes": routes, @"ports": ports, @"sync": sync,
             @"type": @"hello", @"authorized": @(client.role != Role::guest),
             @"owner": @(connection == active), @"editor": @(client.role == Role::editor),
             @"takeAccepted": @(takeAccepted),
@@ -576,7 +618,7 @@ struct Bridge::Impl {
     }
 };
 
-Bridge::Bridge(Performance& performance) : impl(std::make_unique<Impl>(performance)) {}
+Bridge::Bridge(Performance& performance, Hardware& hardware) : impl(std::make_unique<Impl>(performance, hardware)) {}
 Bridge::~Bridge() = default;
 
 std::string Bridge::open(const std::filesystem::path& assets)
@@ -610,6 +652,10 @@ void Bridge::restore(const Settings& settings)
         impl->lanNameStatus = settings.lanEnabled ? "starting" : "offline";
     }
     impl->config = settings;
+    impl->hardware.cancel();
+    impl->hardware.configure(settings.routing);
+    for (int part = 0; part < 3; ++part)
+        impl->performance.setDaw(part, settings.routing.routes[part].daw);
 #ifndef WEBCHORDUS_NATIVE_FAUST
     impl->config.outputMode = 0;
 #endif

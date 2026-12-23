@@ -152,7 +152,7 @@ test('compact landscape instrument switches modules without scrolling the page o
   await page.mouse.move(string.x + string.width / 2, string.y + string.height / 2);
   await page.mouse.down();
   await expect(visual(page)).toHaveAttribute('data-voices', '5');
-  const picker = page.locator('.module-choice');
+  const picker = page.locator('[aria-controls="lower-module-options"]');
   const sizes = await zoneSizes(page);
   await picker.press('Enter');
   const menu = page.locator('#lower-module-options');
