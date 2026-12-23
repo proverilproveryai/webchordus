@@ -14,7 +14,7 @@ export function mountPulse(host: HTMLElement, knobs: HTMLElement, pulse: Euclide
       <div class="pulse-global"></div>
       <div class="pulse-random">
         <label><input type="checkbox"> Авто</label>
-        <label hidden>Каждые <select aria-label="Интервал автогенерации в тактах"></select></label>
+        <label class="pulse-interval">Каждые <select aria-label="Интервал автогенерации в тактах"></select></label>
       </div>
     </div>
     <div class="pulse-controls">
@@ -31,6 +31,7 @@ export function mountPulse(host: HTMLElement, knobs: HTMLElement, pulse: Euclide
   const layers = panel.querySelector('.pulse-layers')!;
   const auto = panel.querySelector('input')!;
   const bars = panel.querySelector('select')!;
+  const interval = bars.closest('label')!;
   const style = getComputedStyle(host);
   const ink = style.getPropertyValue('--text').trim() || '#000';
   const blue = style.getPropertyValue('--accent').trim() || '#002fa7';
@@ -77,15 +78,20 @@ export function mountPulse(host: HTMLElement, knobs: HTMLElement, pulse: Euclide
   }
   auto.checked = pulse.auto;
   bars.value = String(pulse.everyBars);
-  bars.closest('label')!.hidden = !auto.checked;
+  syncInterval();
   auto.addEventListener('change', () => {
     pulse.setAuto(auto.checked);
-    bars.closest('label')!.hidden = !auto.checked;
+    syncInterval();
     changed();
   });
   bars.addEventListener('change', () => { pulse.setEveryBars(Number(bars.value)); changed(); });
   play.addEventListener('click', () => { pulse.setArmed(!pulse.armed); changed(); });
   panel.querySelector('.pulse-generate')!.addEventListener('click', () => { pulse.generate(); changed(); });
+
+  function syncInterval(): void {
+    bars.disabled = !auto.checked;
+    interval.toggleAttribute('data-inactive', !auto.checked);
+  }
 
   function changed(): void {
     pulse.invalidate();

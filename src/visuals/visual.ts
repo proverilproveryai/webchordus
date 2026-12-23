@@ -26,6 +26,7 @@ export function mountVisual(scene: Scene, read: () => GraphicsState) {
   const target = document.createElement('section');
   target.className = 'visual';
   target.dataset.visual = '';
+  target.toggleAttribute('data-smooth', scene.smooth === true);
   target.setAttribute('aria-label', 'Музыкальная визуализация');
   target.innerHTML = `
     <div class="visual-head">
@@ -73,8 +74,10 @@ export function mountVisual(scene: Scene, read: () => GraphicsState) {
     transport.value = transportLabels[clock.state];
     target.dataset.transport = clock.state;
     target.dataset.voices = String(state.voices.length);
-    updateDigits(tempoDigits, tempo.value);
-    updateDigits(stepDigits, step.value);
+    if (!scene.smooth) {
+      updateDigits(tempoDigits, tempo.value);
+      updateDigits(stepDigits, step.value);
+    }
     render.invalidate();
   }
 

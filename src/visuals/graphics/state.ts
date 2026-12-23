@@ -16,6 +16,7 @@ export type GraphicsState = {
   notes: GraphicNote[];
   arp?: ArpStep;
   attack?: { at: number; note: number; velocity: number };
+  pitchAttacks: Array<{ at: number; velocity: number } | undefined>;
 };
 
 export function positionAt(clock: Clock, at: number): number {
@@ -29,7 +30,7 @@ export function initialState(): GraphicsState {
   return {
     harmony: new SharedHarmony().current,
     clock: { at: timeNow(), snapshot: { state: 'waiting' } },
-    voices: [], notes: [],
+    voices: [], notes: [], pitchAttacks: [],
   };
 }
 
@@ -63,6 +64,7 @@ export function createPerformanceState() {
           active.set(key, voice);
           state.notes.push(voice);
           state.attack = { at, note: note.note, velocity: note.velocity };
+          state.pitchAttacks[note.note % 12] = state.attack;
         }
         state.notes = state.notes.slice(-128);
         state.voices = [...active.values()];
@@ -86,7 +88,7 @@ export function createPerformanceState() {
       case 'silence': {
         const beat = positionAt(state.clock, at);
         for (const key of active.keys()) release(key, beat);
-        state = { ...state, voices: [], arp: undefined, attack: undefined };
+        state = { ...state, voices: [], arp: undefined, attack: undefined, pitchAttacks: [] };
         break;
       }
     }

@@ -16,6 +16,7 @@ export type Scene = {
   title: string;
   legend: string;
   background: Ink;
+  smooth?: boolean;
   draw: (drawing: Drawing, frame: SceneFrame) => void;
 };
 

@@ -6,12 +6,28 @@ export function setupModulePicker(
   const picker = host.querySelector<HTMLElement>('.module-picker')!;
   const toggle = picker.querySelector<HTMLButtonElement>('.module-choice')!;
   const options = picker.querySelector<HTMLElement>('.module-options')!;
-  const choices = [...options.querySelectorAll<HTMLButtonElement>('button[data-kind]')];
-  const label = 'Модуль — ' + host.getAttribute('aria-label');
+  options.id = slot + '-module-options';
+  const menu = setupChoiceMenu(toggle, options, 'Модуль — ' + host.getAttribute('aria-label'),
+    choice => onSelect(choice.dataset.kind as ModuleKind));
+  return {
+    close: menu.close,
+    showCurrent(kind) {
+      menu.showCurrent(options.querySelector<HTMLButtonElement>(`[data-kind="${kind}"]`)!);
+    },
+  };
+}
+
+export function setupChoiceMenu(
+  toggle: HTMLButtonElement, options: HTMLElement, label: string,
+  onSelect: (choice: HTMLButtonElement) => void,
+): { showCurrent: (choice: HTMLButtonElement) => void; close: () => void } {
+  const choices = [...options.querySelectorAll<HTMLButtonElement>('button')];
   const viewport = window.visualViewport;
   const compact = matchMedia('(max-width: 620px), (max-height: 580px)');
-  options.id = slot + '-module-options';
   toggle.setAttribute('aria-controls', options.id);
+  toggle.setAttribute('aria-expanded', 'false');
+  options.setAttribute('role', 'group');
+  options.setAttribute('aria-label', label);
   document.getElementById('module-menu-layer')!.append(options);
 
   function position(): void {
@@ -54,9 +70,10 @@ export function setupModulePicker(
     else close(true);
   });
   for (const choice of choices) {
+    if (!choice.hasAttribute('aria-label')) choice.setAttribute('aria-label', choice.textContent?.trim() ?? '');
     choice.addEventListener('click', () => {
       close(true);
-      onSelect(choice.dataset.kind as ModuleKind);
+      onSelect(choice);
     });
   }
 
@@ -81,8 +98,8 @@ export function setupModulePicker(
     (endpoint ?? choices[index]).focus();
   }
 
-  const contains = (node: Node) => picker.contains(node) || options.contains(node);
-  for (const element of [picker, options]) {
+  const contains = (node: Node) => toggle.contains(node) || options.contains(node);
+  for (const element of [toggle, options]) {
     element.addEventListener('keydown', navigate);
     element.addEventListener('focusout', event => {
       if (event.relatedTarget instanceof Node && !contains(event.relatedTarget)) close();
@@ -98,15 +115,14 @@ export function setupModulePicker(
 
   return {
     close,
-    showCurrent(kind) {
+    showCurrent(current) {
       for (const choice of choices) {
-        const selected = choice.dataset.kind === kind;
-        choice.setAttribute('aria-pressed', String(selected));
-        if (selected) {
-          toggle.textContent = choice.textContent;
-          toggle.setAttribute('aria-label', label + ', ' + choice.textContent);
-        }
+        choice.setAttribute('aria-pressed', String(choice === current));
       }
+      const currentLabel = document.createElement('span');
+      currentLabel.textContent = current.textContent;
+      toggle.replaceChildren(currentLabel);
+      toggle.setAttribute('aria-label', label + ', ' + current.textContent);
     },
   };
 }

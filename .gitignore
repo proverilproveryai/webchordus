@@ -3,6 +3,7 @@ dist/
 .DS_Store
 dist-max/
 dist-lab/
+dist-vst3/
 /lab/.taste-skill/
 /test-results/
 /playwright-report/

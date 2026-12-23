@@ -3,16 +3,42 @@ import { Synth } from './audio.ts';
 import { mountSoundSettings } from './sound-settings.ts';
 import { setupMidiPanel } from './midi-panel.ts';
 import { isLivePage } from './live-network.ts';
+import { isVst3Page, setupVst3Network } from './vst3-network.ts';
 import type { LiveSessionChanged } from './live-session.ts';
 import { mountPlayingWindow } from './performance-ui.ts';
+import { setupChoiceMenu } from './module-picker.ts';
 import { Arpeggiator } from './arpeggiator.ts';
 import { EuclideanPulse } from './euclidean-pulse.ts';
 import { InternalTransport, type TransportSnapshot } from './transport.ts';
 import { mountPitchBend } from './pitch-bend.ts';
+import { mountPadboard } from './padboard.ts';
 import type { PerformanceEvent } from './performance-events.ts';
 
 function element<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
+}
+
+function mountScaleMenu<T>(id: string, label: string, values: readonly T[], title: (value: T) => string,
+  onSelect: (value: T) => void,
+): () => void {
+  const toggle = element<HTMLButtonElement>(id);
+  const options = document.createElement('div');
+  options.id = id + '-options';
+  options.className = 'module-options scale-options';
+  options.hidden = true;
+  const choices = values.map(value => {
+    const choice = document.createElement('button');
+    choice.type = 'button';
+    choice.textContent = title(value);
+    options.append(choice);
+    return choice;
+  });
+  const menu = setupChoiceMenu(toggle, options, label, choice => {
+    menu.showCurrent(choice);
+    onSelect(values[choices.indexOf(choice)]);
+  });
+  menu.showCurrent(choices[0]);
+  return menu.close;
 }
 
 export function mountInstrument(suspendOnBlur: boolean, observer?: (event: PerformanceEvent) => void): {
@@ -22,6 +48,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   const audioButton = element<HTMLButtonElement>('audio');
   const application = audioButton.closest<HTMLElement>('.instrument')!;
   const live = isLivePage();
+  const vst3 = isVst3Page();
   const liveStart = element('live-start');
   const liveCard = element('live-session-card');
   const liveWarning = element('live-warning');
@@ -48,12 +75,23 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   const harmony = new SharedHarmony();
   const synth = new Synth();
   let releaseEffectHolds = () => {};
-  const { midi, transport } = setupMidiPanel(silence, runArps, sessionChanged);
+  const vst = vst3 ? setupVst3Network(silence, runArps, (note, step) => {
+    publish({ type: 'notes', at: performance.now(), notes: [note] });
+    if (step) publish({ type: 'arp', ...step });
+  }, () => padboard?.release(), settings => padboard?.setRetrigger(settings)) : undefined;
+  const padboard = vst ? mountPadboard(application, silence, vst.playPad, vst.configureRetrigger) : undefined;
+  const { midi, transport } = vst ?? setupMidiPanel(silence, runArps, sessionChanged);
+  if (vst3) {
+    audioButton.hidden = true;
+    application.querySelectorAll<HTMLElement>('.signal-audio, .signal-outputs, .bend-wheel').forEach(element => {
+      element.hidden = true;
+    });
+  }
   if (transport instanceof InternalTransport) application.dataset.clock = 'internal';
   const sequenceOutput = {
-    scheduleAudio: synth.scheduleNote.bind(synth),
+    scheduleAudio: vst?.schedule ?? synth.scheduleNote.bind(synth),
     playMidi: (event: NoteEvent) => {
-      midi.play([event]);
+      if (!vst || event.type === 'noteOff') midi.play([event]);
       if (observer) publish({ type: 'notes', at: performance.now(), notes: [event] });
     },
   };
@@ -101,10 +139,15 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     const pulseWasArmed = pulse.armed;
     const pulseStep = pulse.currentStep;
     const pattern = pulse.patternRevision;
-    const nextDue = Math.min(arp.update(snapshot, now) ?? Infinity, pulse.update(snapshot, now) ?? Infinity);
+    if (vst) {
+      if (snapshot.state === 'lost') arp.setArmed(false);
+      vst.syncArp(arp.nativeProgram());
+    }
+    const arpDue = vst ? Infinity : arp.update(snapshot, now) ?? Infinity;
+    const nextDue = Math.min(arpDue, pulse.update(snapshot, now) ?? Infinity);
     if (arp.armed !== arpWasArmed || pulse.armed !== pulseWasArmed || pulse.currentStep !== pulseStep
         || pulse.patternRevision !== pattern) lower.refresh();
-    if (snapshot.state === 'playing' && ((arp.armed && arp.hasNotes) || pulse.armed)) {
+    if (snapshot.state === 'playing' && ((!vst && arp.armed && arp.hasNotes) || pulse.armed)) {
       const delay = Math.max(1, Math.min(12, nextDue - performance.now()));
       arpTimer = window.setTimeout(() => runArps(), delay);
     }
@@ -124,32 +167,45 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     runArps();
   }
 
-  const tonic = element<HTMLSelectElement>('scale-tonic');
-  const mode = element<HTMLSelectElement>('scale-mode');
-  for (let note = 0; note < 12; note++) tonic.add(new Option(nameOfPitch(note), String(note)));
-  for (const [id, { label }] of Object.entries(MODES)) mode.add(new Option(label, id));
-  for (const control of [tonic, mode]) {
-    control.addEventListener('change', () => {
-      harmony.setScale(Number(tonic.value), mode.value as ScaleMode);
-      refreshHarmony();
+  let tonic = 0;
+  let mode: ScaleMode = 'ionian';
+  const closeTonicMenu = mountScaleMenu('scale-tonic', 'Тоника',
+    Array.from({ length: 12 }, (_, note) => note), nameOfPitch, value => {
+      tonic = value;
+      updateScale();
     });
+  const closeModeMenu = mountScaleMenu('scale-mode', 'Лад',
+    Object.keys(MODES) as ScaleMode[], value => MODES[value].label, value => {
+      mode = value;
+      updateScale();
+    });
+
+  function updateScale(): void {
+    harmony.setScale(tonic, mode);
+    padboard?.setScale(tonic, mode);
+    refreshHarmony();
   }
 
   function silence(keepArpsArmed = false): void {
+    padboard?.release();
+    closeTonicMenu();
+    closeModeMenu();
     releaseEffectHolds();
     for (const reset of resetBends) reset();
     upper.silence(keepArpsArmed);
     lower.silence(keepArpsArmed);
     synth.silence();
-    midi.silence();
+    if (vst && keepArpsArmed) vst.releaseTransportNotes();
+    else midi.silence();
     if (observer) publish({ type: 'silence', at: performance.now() });
     runArps();
   }
 
   const channel = document.getElementById('editor-channel');
   const sections = [channel ? 'visual' : 'chords', 'routing', 'synths', 'effects'] as const;
-  const tabs = sections.map(section => element<HTMLButtonElement>('tab-' + section));
-  const panels = sections.map(section => element('panel-' + section));
+  const visibleSections = vst3 ? [] : sections;
+  const tabs = visibleSections.map(section => element<HTMLButtonElement>('tab-' + section));
+  const panels = visibleSections.map(section => element('panel-' + section));
   let selected = 0;
 
   function openSection(index: number, focus = false): void {
@@ -170,7 +226,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   }
 
   function openDefaultSection(): void {
-    openSection(0, true);
+    if (!vst3) openSection(0, true);
   }
 
   if (live) {
@@ -202,12 +258,15 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   window.addEventListener('pagehide', suspend);
   window.addEventListener('blur', () => {
     if (suspendOnBlur) suspend();
-    else for (const reset of resetBends) reset();
+    else {
+      padboard?.release();
+      for (const reset of resetBends) reset();
+    }
   });
   window.screen.orientation?.addEventListener('change', suspend);
   window.matchMedia('(orientation: landscape)').addEventListener('change', suspend);
 
-  releaseEffectHolds = mountSoundSettings(synth, () => {
+  if (!vst3) releaseEffectHolds = mountSoundSettings(synth, () => {
     const now = performance.now();
     arp.refreshPendingAudio(now);
     pulse.refreshPendingAudio(now);

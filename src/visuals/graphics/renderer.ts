@@ -79,7 +79,7 @@ function webglPainter(gl: WebGLRenderingContext) {
   };
 }
 
-function canvasPainter(ctx: CanvasRenderingContext2D) {
+function canvasPainter(ctx: CanvasRenderingContext2D, smooth: boolean) {
   const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
   const patterns = new Map<number, CanvasPattern | string>();
   function paint(ink: number, fill: number) {
@@ -101,10 +101,12 @@ function canvasPainter(ctx: CanvasRenderingContext2D) {
   }
 
   return (width: number, height: number, scene: Scene, primitives: Primitive[]): void => {
+    ctx.globalAlpha = 1;
     ctx.fillStyle = palette[scene.background];
     ctx.fillRect(0, 0, width, height);
     for (const { corners: [a, b, c, e], ink, fill, shape } of primitives) {
-      ctx.fillStyle = paint(ink, fill);
+      ctx.globalAlpha = smooth ? fill : 1;
+      ctx.fillStyle = smooth ? palette[ink] : paint(ink, fill);
       ctx.beginPath();
       if (shape) {
         const r = (e[0] - a[0]) / 2;
@@ -132,8 +134,9 @@ export function mountRenderer(host: HTMLElement, scene: Scene, read: () => Graph
   backup.setAttribute('aria-hidden', 'true');
   host.append(surface, backup);
   const context = backup.getContext('2d', { alpha: false });
-  const fallback = context && canvasPainter(context);
-  const gl = surface.getContext('webgl', { alpha: false, antialias: false, depth: false });
+  const smooth = scene.smooth === true;
+  const fallback = context && canvasPainter(context, smooth);
+  const gl = smooth ? null : surface.getContext('webgl', { alpha: false, antialias: false, depth: false });
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const primitives: Primitive[] = [];
   const drawing = createDrawing(primitive => primitives.push(primitive));
@@ -172,7 +175,7 @@ export function mountRenderer(host: HTMLElement, scene: Scene, read: () => Graph
     if (!rect.width || !rect.height) return;
 
     if ((dirty || animating) && time - lastFrame >= 1000 / 30 - 1) {
-      const scale = Math.min(0.75, 1200 / rect.width, 760 / rect.height);
+      const scale = smooth ? Math.min(window.devicePixelRatio || 1, 2) : Math.min(0.75, 1200 / rect.width, 760 / rect.height);
       const width = Math.max(1, Math.round(rect.width * scale));
       const height = Math.max(1, Math.round(rect.height * scale));
       const canvas = paintGl ? surface : backup;
@@ -184,8 +187,12 @@ export function mountRenderer(host: HTMLElement, scene: Scene, read: () => Graph
         restBeat = positionAt(state.clock, now);
       }
       previousState = clockState;
-      scene.draw(drawing, { width, height, beat: restBeat, motion, now, state });
-      (paintGl ?? fallback)?.(width, height, scene, primitives);
+      const drawingWidth = smooth ? rect.width : width;
+      const drawingHeight = smooth ? rect.height : height;
+      if (smooth) context?.setTransform(width / drawingWidth, 0, 0, height / drawingHeight, 0, 0);
+      scene.draw(drawing, { width: drawingWidth, height: drawingHeight, beat: restBeat, motion, now, state });
+      (paintGl ?? fallback)?.(drawingWidth, drawingHeight, scene, primitives);
+      host.toggleAttribute('data-painted', true);
       dirty = false;
       lastFrame = time;
     }
@@ -200,6 +207,7 @@ export function mountRenderer(host: HTMLElement, scene: Scene, read: () => Graph
   surface.addEventListener('webglcontextlost', event => {
     event.preventDefault();
     paintGl = undefined;
+    host.removeAttribute('data-painted');
     selectSurface();
     invalidate();
   });

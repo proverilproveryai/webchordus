@@ -5,6 +5,7 @@ import type { ArpStep } from './performance-events.ts';
 import { LOOKAHEAD_MS, nextGridStep, type NoteAttack, type NoteRelease, type SequenceOutput } from './step-sequencer.ts';
 
 export const ARP_DIVISIONS = [1, 0.5, 0.25, 1 / 3] as const;
+export const DEFAULT_ARP_DIVISION = ARP_DIVISIONS.indexOf(0.25);
 type Step = { index: number; at: number; until: number; attack: NoteAttack; release: NoteRelease; cancelAudio: () => void };
 
 export const ARP_MODES = ['Up', 'Down', 'Inclusive', 'Exclusive', 'Random', 'Walk', 'Pattern', 'Order'] as const;
@@ -21,8 +22,19 @@ export function arpPitches(input: readonly number[], octaves: number, mode: numb
   return notes;
 }
 
+const EMPTY_PITCHES: readonly number[] = [];
+
+export type ArpProgram = {
+  direction: number;
+  division: number;
+  gate: number;
+  velocity: number;
+  pitches: readonly number[];
+  hold: boolean;
+};
+
 export class Arpeggiator {
-  readonly settings = { direction: 0, octaves: 1, division: 1, gate: 50 };
+  readonly settings = { direction: 0, octaves: 1, division: DEFAULT_ARP_DIVISION, gate: 50 };
   private enabled = false;
   private readonly slot: PlayingWindow;
   private readonly output: SequenceOutput;
@@ -43,6 +55,12 @@ export class Arpeggiator {
   private restartRequested = false;
   private pending?: Step;
   private active?: Step;
+  private programPitches?: {
+    notes: readonly number[];
+    direction: number;
+    octaves: number;
+    pitches: readonly number[];
+  };
 
   constructor(slot: PlayingWindow, output: SequenceOutput, onStep?: (step: ArpStep) => void) {
     this.slot = slot;
@@ -108,6 +126,25 @@ export class Arpeggiator {
       : previous ? Math.max(0, Math.min(count - 1, previous.position + (roll < .25 ? -1 : roll < .5 ? 0 : 1))) : 0;
     this.randomStep = { index, position };
     return this.sequence[position];
+  }
+
+  nativeProgram(): ArpProgram {
+    const { direction, octaves, division, gate } = this.settings;
+    const notes = this.armed ? this.notes : EMPTY_PITCHES;
+    const previous = this.programPitches;
+    if (!previous || previous.notes !== notes || previous.direction !== direction || previous.octaves !== octaves) {
+      const pitches = arpPitches(notes, octaves, direction);
+      this.programPitches = {
+        notes, direction, octaves,
+        pitches: direction === 6 && pitches.length
+          ? Array.from({ length: 16 }, () => pitches[Math.floor(Math.random() * pitches.length)])
+          : pitches,
+      };
+    }
+    return {
+      direction: direction === 4 ? 1 : direction === 5 ? 2 : 0,
+      division, gate, velocity: DEFAULT_VELOCITY, pitches: this.programPitches!.pitches, hold: this.holdEnabled,
+    };
   }
 
   refreshPendingAudio(now: number): void {

@@ -4,7 +4,7 @@ import {
 } from './instrument.ts';
 import { renderKnobs } from './module-knobs.ts';
 import { setupModulePicker } from './module-picker.ts';
-import { ARP_MODES, type Arpeggiator } from './arpeggiator.ts';
+import { ARP_MODES, DEFAULT_ARP_DIVISION, type Arpeggiator } from './arpeggiator.ts';
 import type { EuclideanPulse } from './euclidean-pulse.ts';
 import { mountPulse } from './pulse-ui.ts';
 
@@ -169,7 +169,8 @@ function mountArpControls(
   const cancelKnobs = renderKnobs(knobs, arp.settings, [
     { key: 'direction', reset: 0, label: 'Режим Arp', compactLabel: 'Режим', min: 0, max: ARP_MODES.length - 1, labels: ARP_MODES },
     { key: 'octaves', reset: 1, label: 'Октавы Arp', compactLabel: 'Октавы', min: 1, max: 3 },
-    { key: 'division', reset: 1, label: 'Деление Arp', compactLabel: 'Деление', min: 0, max: 3, labels: ['1/4', '1/8', '1/16', '1/8 триоль'] },
+    { key: 'division', reset: DEFAULT_ARP_DIVISION, label: 'Деление Arp', compactLabel: 'Деление',
+      min: 0, max: 3, labels: ['1/4', '1/8', '1/16', '1/8 триоль'] },
     { key: 'gate', reset: 50, label: 'Gate, %', compactLabel: 'Gate', min: 10, max: 90 },
   ], sync);
   refresh();
@@ -246,7 +247,13 @@ function mountChords(
 ): ModuleView {
   const template = document.querySelector<HTMLTemplateElement>('#chord-module-template')!;
   host.replaceChildren(template.content.cloneNode(true));
-  const matrix = host.querySelector<HTMLElement>('.matrix')!;
+  const chords = host.querySelector<HTMLElement>('.chords')!;
+  const matrix = chords.querySelector<HTMLElement>('.matrix')!;
+  if (host.closest('[data-vst3]')) {
+    for (const type of ['selectstart', 'contextmenu']) {
+      chords.addEventListener(type, event => event.preventDefault());
+    }
+  }
   const harmony = host.querySelector<HTMLOutputElement>('.harmony')!;
   const sounding = host.querySelector<HTMLOutputElement>('.chord-notes')!;
   const hold = host.querySelector<HTMLButtonElement>('.hold')!;

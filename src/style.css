@@ -114,15 +114,17 @@ a:focus-visible { outline: 2px solid #fff2e2; outline-offset: 2px; }
 .masthead h1 { font-size: clamp(1.2rem, 4vw, 2rem); margin: 0; letter-spacing: -.045em; }
 .scale-controls, .performance-controls, .transport-controls { display: flex; gap: .35rem; align-items: center; }
 .performance-controls { min-inline-size: 0; justify-self: end; }
-.scale-controls select {
-  min-block-size: 2.75rem;
-  color: inherit;
-  background: #453346;
-  border: 1px solid var(--border);
-  border-radius: .6rem;
-  padding: .25rem;
+.scale-controls .module-choice {
+  width: auto;
+  min-width: 0;
   font-size: clamp(.75rem, 1.6vw, .95rem);
 }
+.scale-controls .module-choice span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scale-controls .module-choice::after { flex: none; }
 #scale-mode { max-inline-size: 11rem; }
 .primary, .hold, #midi-enable { padding: .45rem .7rem; font-size: .9rem; }
 .primary { background: var(--accent); color: #251a23; border-color: transparent; font-weight: 700; }
@@ -549,6 +551,7 @@ input[type="range"] { accent-color: var(--accent); width: 100%; min-height: 1.55
 .pulse-playback, .pulse-random { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
 .pulse-random :is(button, select) { min-height: 2rem; padding: .2rem .4rem; }
 .pulse-random label { display: inline-flex; align-items: center; gap: .15rem; }
+.pulse-interval[data-inactive] { visibility: hidden; }
 .pulse-random input { margin: 0; accent-color: var(--accent); }
 .pulse-generate-short { display: none; }
 .pulse-steps .knob-dial { inline-size: min(100%, 2.65rem); }

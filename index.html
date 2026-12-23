@@ -52,8 +52,8 @@
           <button type="button" id="back-to-launcher">Выйти из игры</button>
         </div>
         <div class="scale-controls" role="group" aria-label="Тональность">
-          <select id="scale-tonic" aria-label="Тоника"></select>
-          <select id="scale-mode" aria-label="Лад"></select>
+          <button type="button" class="module-choice" id="scale-tonic"></button>
+          <button type="button" class="module-choice" id="scale-mode"></button>
         </div>
         <div class="performance-controls">
           <button type="button" class="primary" id="audio">Включить звук</button>
@@ -136,6 +136,9 @@
           </div>
         </details>
         <div id="live-session-settings" hidden></div>
+      </section>
+      <section id="vst3-session" class="settings" aria-labelledby="vst3-session-heading" hidden>
+        <h2 id="vst3-session-heading" tabindex="-1">Подключение webchordus</h2>
       </section>
       <section id="live-start" class="settings" aria-labelledby="live-pair-heading" hidden>
         <section id="live-session-card" aria-labelledby="live-pair-heading">
@@ -230,6 +233,87 @@
       </section>
       <section id="lower-window" class="module-window" aria-label="Нижнее окно"></section>
     </main>
+  </template>
+  <template id="vst3-controls-template">
+    <div class="vst3-header-controls" data-vst3-gameplay>
+      <div class="vst3-utilities">
+        <button type="button" class="vst3-icon-button" id="vst3-wifi-open" aria-label="Включить доступ по Wi-Fi"
+          aria-controls="vst3-session" title="Включить доступ по Wi-Fi" hidden><span class="icon-wifi" aria-hidden="true"></span></button>
+        <button type="button" class="vst3-icon-button" id="vst3-settings-open" aria-label="Настройки"
+          aria-haspopup="dialog" aria-controls="vst3-settings" title="Настройки"><span aria-hidden="true">⚙︎</span></button>
+      </div>
+      <div class="vst3-views" role="group" aria-label="Представления инструмента">
+        <button type="button" class="vst3-icon-button" id="vst3-pads-view" aria-label="Пэды"
+          aria-controls="padboard" aria-pressed="false" title="Пэды"><span class="icon-pads" aria-hidden="true"></span></button>
+        <button type="button" class="vst3-icon-button" id="vst3-score-view" aria-label="Нотный стан"
+          aria-controls="panel-chords panel-visual lower-window" aria-pressed="true" title="Нотный стан"><span class="icon-staff" aria-hidden="true"></span></button>
+      </div>
+    </div>
+    <dialog id="vst3-settings" aria-labelledby="vst3-settings-heading">
+      <header class="vst3-settings-header">
+        <h2 id="vst3-settings-heading">Настройки</h2>
+        <form method="dialog"><button type="submit" autofocus>Закрыть</button></form>
+      </header>
+      <div class="signal-route" id="padboard-route">
+        <h3>Padboard</h3>
+        <fieldset class="signal-midi">
+          <legend>MIDI</legend>
+          <label>Канал <select id="padboard-channel" aria-label="Канал Padboard"></select></label>
+        </fieldset>
+      </div>
+    </dialog>
+    <section id="padboard" aria-labelledby="padboard-heading" data-vst3-gameplay hidden>
+      <header class="padboard-header">
+        <h2 id="padboard-heading">Padboard</h2>
+        <div class="segments padboard-mode" role="group" aria-label="Режим Padboard">
+          <button type="button" data-pad-mode="drum" aria-pressed="true">Drum</button>
+          <button type="button" data-pad-mode="chord" aria-pressed="false">Chord</button>
+        </div>
+        <div class="padboard-drum-tools">
+          <div class="segments padboard-layout" role="group" aria-label="Раскладка Drum">
+            <button type="button" data-pad-layout="all" aria-pressed="true">Все пэды</button>
+            <button type="button" data-pad-layout="bank" aria-pressed="false">4×4</button>
+          </div>
+          <div class="padboard-transpose" role="group" aria-label="Транспонирование Drum">
+            <button type="button" id="padboard-octave-down" aria-label="Октава ниже">←</button>
+            <output id="padboard-octave" aria-label="Начальная октава Drum">C1</output>
+            <button type="button" id="padboard-octave-up" aria-label="Октава выше">→</button>
+          </div>
+        </div>
+      </header>
+      <div class="padboard-banks" role="group" aria-label="Банки Drum" hidden></div>
+      <div class="padboard-body">
+        <div class="padboard-stage">
+          <div class="padboard-grid" role="group" aria-label="Пэды Padboard"></div>
+        </div>
+        <div class="padboard-retrigger" role="group" aria-label="Ретриг Drum">
+          <div class="padboard-rhythm-strip">
+            <input id="padboard-rhythm" type="range" min="0" max="9" step="1" value="2" aria-label="Ритм ретрига">
+            <div class="padboard-rhythm-ticks" aria-hidden="true">
+              <span>¼</span><span>⅛</span><span>1/16</span><span>1/32</span><span>1/64</span>
+              <span>⅛T</span><span>1/16T</span><span>3–3–2</span><span>↗</span><span>↔</span>
+            </div>
+          </div>
+          <div class="padboard-retrigger-controls">
+            <div class="padboard-rhythm-heading">
+              <button type="button" id="padboard-retrigger-toggle" aria-pressed="false">Ретриг</button>
+              <output id="padboard-rhythm-value" for="padboard-rhythm">1/16</output>
+            </div>
+            <div class="segments padboard-velocity" role="group" aria-label="Динамика ретрига">
+              <button type="button" data-pad-velocity="0" aria-pressed="true">Ровно</button>
+              <button type="button" data-pad-velocity="1" aria-pressed="false">Акценты</button>
+              <button type="button" data-pad-velocity="2" aria-pressed="false">Волна</button>
+            </div>
+            <label class="padboard-depth">
+              <span>Глубина</span>
+              <input id="padboard-depth" type="range" min="0" max="100" step="1" value="50">
+              <output id="padboard-depth-value" for="padboard-depth">50%</output>
+            </label>
+            <button type="button" id="padboard-reseed">Новая динамика</button>
+          </div>
+        </div>
+      </div>
+    </section>
   </template>
   <template id="module-window-template">
     <div class="bend-wheel"></div>

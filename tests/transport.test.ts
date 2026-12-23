@@ -87,6 +87,7 @@ test('each division and gate schedule audio independently of when MIDI becomes d
 test('held string changes rewrite a pending attack and keep the original note-off pitch', () => {
   const { createArp, events, audio } = fixture();
   const arp = createArp('lower');
+  arp.settings.division = 1;
   arp.setArmed(true);
   arp.settings.gate = 90;
   const tick = (now: number, chord: number[]) =>
@@ -106,6 +107,7 @@ test('held string changes rewrite a pending attack and keep the original note-of
 test('a timbre change only rebuilds a future arpeggio attack on the same beat', () => {
   const { createArp, audio, events } = fixture();
   const arp = createArp('upper');
+  arp.settings.division = 1;
   arp.settings.gate = 95;
   arp.setArmed(true);
   const tick = (now: number) => tickArp(arp, { state: 'playing', bpm: 120, revision: 1, beat: now / 500 }, now, c);
@@ -159,6 +161,7 @@ test('Stop preserves the latch and swapping or losing transport cancels each win
 test('Live revision cancels a pre-scheduled attack while an ordinary tempo update keeps the grid', () => {
   const { createArp, events, audio } = fixture();
   const arp = createArp('upper');
+  arp.settings.division = 1;
   const clock = new LiveTransport();
   arp.setArmed(true);
   clock.update({ position: 4, tempo: 120, playing: true, at: 0 }, 0);
@@ -182,6 +185,7 @@ test('a clock stall skips expired steps without sending delayed MIDI bursts', ()
   const steps: ArpStep[] = [];
   const { createArp, events } = fixture(step => steps.push(step));
   const arp = createArp('lower');
+  arp.settings.division = 1;
   const transport = new InternalTransport();
   transport.start(0);
   arp.setArmed(true);
@@ -207,6 +211,7 @@ test('Exclusive omits repeated endpoints and Order follows pressed strings', () 
 test('Hold preserves legato notes, replaces them on the next phrase and releases when turned off', () => {
   const { createArp, events } = fixture();
   const arp = createArp('lower');
+  arp.settings.division = 1;
   const clock = new InternalTransport();
   arp.setArmed(true);
   arp.setHold(true);

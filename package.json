@@ -16,6 +16,8 @@
     "test": "node --test tests/*.test.ts",
     "preview": "vite preview --host 0.0.0.0",
     "build:max": "npm run build && node scripts/build-max.mjs",
+    "build:vst3:probe": "cmake -S vst3 -B dist-vst3 -DCMAKE_BUILD_TYPE=Release && cmake --build dist-vst3 --target webchordus_probe --parallel",
+    "test:vst3:probe": "cmake --build dist-vst3 --target webchordus_probe_test webchordus_performance_test --parallel && ctest --test-dir dist-vst3 --output-on-failure",
     "build:pages": "npm run build:max && node scripts/build-pages.mjs",
     "predev:lab": "npm run build:audio",
     "dev:lab": "vite --config vite.lab.config.ts --configLoader native --host 0.0.0.0",
@@ -23,7 +25,11 @@
     "build:lab": "tsc -p lab/tsconfig.json && vite build --config vite.lab.config.ts --configLoader native",
     "preview:lab": "vite preview --config vite.lab.config.ts --configLoader native --host 127.0.0.1 --port 4174 --strictPort",
     "test:lab": "playwright test --config playwright.lab.config.ts",
-    "test:instrument": "playwright test --config playwright.instrument.config.ts"
+    "test:instrument": "playwright test --config playwright.instrument.config.ts",
+    "build:vst3": "npm run build && cmake -S vst3 -B dist-vst3 -DCMAKE_BUILD_TYPE=Release -DWEBCHORDUS_PRODUCT=ON -DWEBCHORDUS_FAUST=OFF && cmake --build dist-vst3 --target webchordus_bundle --parallel",
+    "build:vst3:faust": "npm run build && cmake -S vst3 -B dist-vst3/faust -DCMAKE_BUILD_TYPE=Release -DWEBCHORDUS_PRODUCT=ON -DWEBCHORDUS_FAUST=ON && cmake --build dist-vst3/faust --target webchordus_bundle webchordus_faust_test --parallel && ctest --test-dir dist-vst3/faust -R ^webchordus_faust$ --output-on-failure",
+    "test:vst3:web": "playwright test --config playwright.vst3.config.ts",
+    "preview:vst3:web": "npm run build && node scripts/package-vst3-web.mjs dist-vst3/web-preview && WEBCHORDUS_VST3_TEST_ASSETS=dist-vst3/web-preview playwright test --config playwright.vst3.config.ts --grep 'VST3 preview'"
   },
   "devDependencies": {
     "@grame/faustwasm": "0.18.5",
