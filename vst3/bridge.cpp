@@ -1,17 +1,12 @@
-#import <Foundation/Foundation.h>
-#include <CommonCrypto/CommonDigest.h>
-#include <Security/Security.h>
-
 #include "bridge.hpp"
 #include "lan-name.hpp"
 #include "civetweb.h"
 
-#include <arpa/inet.h>
+#include "platform.hpp"
+#include <json.hpp>
 #include <chrono>
 #include <cstring>
-#include <ifaddrs.h>
 #include <mutex>
-#include <net/if.h>
 #ifdef WEBCHORDUS_ARP_TRACE
 #include <os/log.h>
 #endif
@@ -19,8 +14,12 @@
 #include <unordered_map>
 
 namespace webchordus {
-namespace {
-double now()
+#ifdef _WIN32
+static constexpr auto editorOrigin = "http://127.0.0.1:";
+#else
+static constexpr auto editorOrigin = "http://localhost:";
+#endif
+static double now()
 {
     using namespace std::chrono;
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
@@ -38,68 +37,22 @@ std::string hex(const unsigned char* bytes, std::size_t length)
     return result;
 }
 
-std::string secret()
+namespace {
+using Json = nlohmann::json;
+
+std::string valueOf(const Json& value)
 {
-    std::array<unsigned char, 32> bytes{};
-    if (SecRandomCopyBytes(kSecRandomDefault, bytes.size(), bytes.data()) != errSecSuccess) return {};
-    return hex(bytes.data(), bytes.size());
+    return value.is_string() ? value.get<std::string>() : std::string{};
 }
 
-std::string digest(const std::string& value)
+bool numeric(const Json& value, double minimum, double maximum, double& valueOut)
 {
-    std::array<unsigned char, CC_SHA256_DIGEST_LENGTH> bytes{};
-    CC_SHA256(value.data(), static_cast<CC_LONG>(value.size()), bytes.data());
-    return hex(bytes.data(), bytes.size());
-}
-
-struct LanAddress {
-    std::string ip;
-    unsigned interfaceIndex = 0;
-};
-
-LanAddress lanAddress()
-{
-    ifaddrs* interfaces = nullptr;
-    if (getifaddrs(&interfaces) != 0) return {};
-    LanAddress address;
-    for (auto* entry = interfaces; entry; entry = entry->ifa_next) {
-        if (!entry->ifa_addr || entry->ifa_addr->sa_family != AF_INET ||
-            !(entry->ifa_flags & IFF_UP) || (entry->ifa_flags & IFF_LOOPBACK) ||
-            std::strncmp(entry->ifa_name, "en", 2) != 0) continue;
-        const auto ip = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr)->sin_addr;
-        const auto numeric = ntohl(ip.s_addr);
-        if ((numeric >> 24) != 10 && (numeric >> 20) != 0xac1 && (numeric >> 16) != 0xc0a8) continue;
-        char buffer[INET_ADDRSTRLEN]{};
-        if (inet_ntop(AF_INET, &ip, buffer, sizeof(buffer))) {
-            address = {buffer, if_nametoindex(entry->ifa_name)};
-            break;
-        }
-    }
-    freeifaddrs(interfaces);
-    return address;
-}
-
-NSString* string(const std::string& value)
-{
-    return [NSString stringWithUTF8String:value.c_str()];
-}
-
-std::string valueOf(id value)
-{
-    if (![value isKindOfClass:[NSString class]]) return {};
-    const char* text = [value UTF8String];
-    return text ? text : "";
-}
-
-bool numeric(id value, double minimum, double maximum, double& valueOut)
-{
-    if (![value isKindOfClass:[NSNumber class]] ||
-        CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return false;
-    valueOut = [value doubleValue];
+    if (!value.is_number()) return false;
+    valueOut = value.get<double>();
     return std::isfinite(valueOut) && valueOut >= minimum && valueOut <= maximum;
 }
 
-bool integer(id value, int minimum, int maximum, int& valueOut)
+bool integer(const Json& value, int minimum, int maximum, int& valueOut)
 {
     double number;
     if (!numeric(value, minimum, maximum, number) || number != std::trunc(number)) return false;
@@ -107,11 +60,10 @@ bool integer(id value, int minimum, int maximum, int& valueOut)
     return true;
 }
 
-void send(mg_connection* connection, NSDictionary* message)
+void send(mg_connection* connection, const Json& message)
 {
-    NSData* data = [NSJSONSerialization dataWithJSONObject:message options:0 error:nil];
-    if (data) mg_websocket_write(connection, MG_WEBSOCKET_OPCODE_TEXT,
-                                 static_cast<const char*>(data.bytes), data.length);
+    const auto data = message.dump();
+    mg_websocket_write(connection, MG_WEBSOCKET_OPCODE_TEXT, data.data(), data.size());
 }
 }
 
@@ -159,7 +111,7 @@ struct Bridge::Impl {
         const auto* request = mg_get_request_info(connection);
         const std::string uri = request->local_uri ? request->local_uri : "";
         if ((std::strcmp(request->request_method, "GET") && std::strcmp(request->request_method, "HEAD")) ||
-            uri.empty() || uri.size() > 200 || uri.find("..") != std::string::npos ||
+            uri.empty() || uri.front() != '/' || uri.find("//") != std::string::npos || uri.size() > 200 || uri.find("..") != std::string::npos ||
             uri.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != std::string::npos) {
             mg_send_http_error(connection, 404, "%s", "Not found");
             return 404;
@@ -170,7 +122,7 @@ struct Bridge::Impl {
             mg_send_http_error(connection, 404, "%s", "Not found");
             return 404;
         }
-        mg_send_mime_file2(connection, path.c_str(), nullptr, "Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n");
+        mg_send_mime_file2(connection, path.u8string().c_str(), nullptr, "Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n");
         return 200;
     }
 
@@ -185,7 +137,7 @@ struct Bridge::Impl {
         if (self.clients.size() >= 4) return 1;
         const auto authority = "http://" + std::string(host) + "/";
         if (mg_get_context(connection) == self.local)
-            return authority == "http://localhost:" + std::to_string(self.localPort) + "/" ? 0 : 1;
+            return authority == editorOrigin + std::to_string(self.localPort) + "/" ? 0 : 1;
         return self.config.lanEnabled && (authority == self.lanUrl ||
             (self.lanNameReady && authority == lanHomeUrl)) ? 0 : 1;
     }
@@ -210,10 +162,9 @@ struct Bridge::Impl {
     {
         if ((flags & 15) > 2) return 1; // CivetWeb handles ping, pong and close.
         if (flags != 0x81 || size > 1024) return 0;
-        @autoreleasepool {
-            id json = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:payload length:size]
-                                                       options:0 error:nil];
-            if (![json isKindOfClass:[NSDictionary class]]) return 0;
+        {
+            auto json = Json::parse(payload, payload + size, nullptr, false);
+            if (!json.is_object()) return 0;
             auto& self = *static_cast<Impl*>(data);
             std::lock_guard lock(self.mutex);
             auto it = self.clients.find(connection);
@@ -249,21 +200,21 @@ struct Bridge::Impl {
             if (tablet.role != Role::tablet) continue;
             if (active == socket) activate(nullptr);
             tablet.role = Role::guest;
-            send(socket, @{@"type": @"unpaired"});
+            send(socket, {{"type", "unpaired"}});
         }
     }
 
-    void handle(mg_connection* connection, Client& client, NSDictionary* message)
+    void handle(mg_connection* connection, Client& client, Json& message)
     {
-        const auto type = valueOf(message[@"type"]);
+        const auto type = valueOf(message["type"]);
         if (type == "ping") {
             double sentAt;
-            if (numeric(message[@"at"], 0, 1e12, sentAt))
-                send(connection, @{@"type": @"pong", @"sentAt": @(sentAt), @"at": @(now())});
+            if (numeric(message["at"], 0, 1e12, sentAt))
+                send(connection, {{"type", "pong"}, {"sentAt", sentAt}, {"at", now()}});
             return;
         }
         if (client.role == Role::guest) {
-            const auto key = valueOf(message[@"key"]);
+            const auto key = valueOf(message["key"]);
             if (type == "auth" && !key.empty() && mg_get_context(connection) == local && key == editorKey) {
                 client.role = Role::editor;
                 if (!active) activate(connection);
@@ -287,7 +238,7 @@ struct Bridge::Impl {
         }
         if (client.role == Role::editor) {
             if (type == "lan") {
-                const bool enabled = [message[@"enabled"] isEqual:@YES];
+                const bool enabled = message["enabled"] == true;
                 if (enabled && !config.lanEnabled && active == connection) activate(nullptr);
                 ++lanRequest;
                 if (!enabled || !config.lanEnabled) {
@@ -313,9 +264,10 @@ struct Bridge::Impl {
                 if (token.empty()) return;
                 revokeTablets();
                 config.pairedDigest = digest(token);
+                if (config.pairedDigest.empty()) return;
                 auto& tablet = clients.at(pending);
                 tablet.role = Role::tablet;
-                send(pending, @{@"type": @"credentials", @"key": string(token)});
+                send(pending, {{"type", "credentials"}, {"key", token}});
                 auto* approved = pending;
                 pending = nullptr;
                 activate(approved);
@@ -327,7 +279,7 @@ struct Bridge::Impl {
 #ifdef WEBCHORDUS_NATIVE_FAUST
         if (type == "mode") {
             int mode;
-            if (integer(message[@"mode"], 0, 2, mode)) {
+            if (integer(message["mode"], 0, 2, mode)) {
                 config.outputMode = mode;
                 performance.setOutputMode(mode);
             }
@@ -341,14 +293,14 @@ struct Bridge::Impl {
         if (type == "retrigger") {
             RetriggerSettings next;
             int edit;
-            id enabled = message[@"enabled"];
-            if (!enabled || CFGetTypeID((__bridge CFTypeRef)enabled) != CFBooleanGetTypeID() ||
-                !integer(message[@"edit"], 1, INT32_MAX, edit) ||
-                !integer(message[@"rhythm"], 0, retriggerDivisions.size() + retriggerPatterns.size() - 1, next.rhythm) ||
-                !integer(message[@"velocity"], 0, 2, next.velocity) ||
-                !integer(message[@"depth"], 0, 100, next.depth) ||
-                !integer(message[@"seed"], 0, INT32_MAX, next.seed)) return;
-            next.enabled = [enabled boolValue];
+            const auto& enabled = message["enabled"];
+            if (!enabled.is_boolean() ||
+                !integer(message["edit"], 1, INT32_MAX, edit) ||
+                !integer(message["rhythm"], 0, retriggerDivisions.size() + retriggerPatterns.size() - 1, next.rhythm) ||
+                !integer(message["velocity"], 0, 2, next.velocity) ||
+                !integer(message["depth"], 0, 100, next.depth) ||
+                !integer(message["seed"], 0, INT32_MAX, next.seed)) return;
+            next.enabled = enabled.get<bool>();
             if (!(retrigger == next)) {
                 Command command{Command::SetRetrigger};
                 command.retrigger = next;
@@ -360,63 +312,62 @@ struct Bridge::Impl {
         }
         if (type == "arp") {
             ArpProgram program;
-            NSArray* pitches = [message[@"pitches"] isKindOfClass:[NSArray class]] ? message[@"pitches"] : nil;
+            const auto& pitches = message["pitches"];
             int direction;
-            if (!pitches || pitches.count > program.pitches.size() ||
-                !integer(message[@"direction"], 0, 2, direction) ||
-                !integer(message[@"division"], 0, ArpProgram::divisions.size() - 1, program.division) ||
-                !integer(message[@"gate"], 10, 90, program.gate) ||
-                !integer(message[@"velocity"], 1, 127, program.velocity)) return;
+            if (!pitches.is_array() || pitches.size() > program.pitches.size() ||
+                !integer(message["direction"], 0, 2, direction) ||
+                !integer(message["division"], 0, ArpProgram::divisions.size() - 1, program.division) ||
+                !integer(message["gate"], 10, 90, program.gate) ||
+                !integer(message["velocity"], 1, 127, program.velocity)) return;
             program.direction = static_cast<ArpProgram::Direction>(direction);
-            id hold = message[@"hold"];
-            program.hold = hold && CFGetTypeID((__bridge CFTypeRef)hold) == CFBooleanGetTypeID() && [hold boolValue];
-            for (id item in pitches) {
+            program.hold = message["hold"] == true;
+            for (const auto& item : pitches) {
                 int pitch;
                 if (!integer(item, 0, 127, pitch)) return;
                 program.pitches[program.count++] = static_cast<std::uint8_t>(pitch);
             }
             if (!performance.submitArp(program))
-                send(connection, @{@"type": @"resyncArp"});
+                send(connection, {{"type", "resyncArp"}});
             return;
         }
         Command command;
         if (type == "channel") {
-            if (!integer(message[@"part"], 0, padboardPart, command.part) ||
-                !integer(message[@"channel"], 1, 16, command.note)) return;
+            if (!integer(message["part"], 0, padboardPart, command.part) ||
+                !integer(message["channel"], 1, 16, command.note)) return;
             --command.note;
             config.channels[command.part] = command.note;
             performance.setChannel(command.part, command.note);
             return;
         }
         int voiceId;
-        if (!integer(message[@"id"], 1, INT32_MAX, voiceId)) return;
+        if (!integer(message["id"], 1, INT32_MAX, voiceId)) return;
         command.id = static_cast<std::uint32_t>(voiceId);
         if (type == "off" || type == "cancel") {
             command.type = type == "off" ? Command::Off : Command::Cancel;
         } else if (type == "padOn") {
-            NSArray* pitches = [message[@"pitches"] isKindOfClass:[NSArray class]] ? message[@"pitches"] : nil;
-            if (!pitches.count || pitches.count > command.pitches.size() ||
-                !integer(message[@"velocity"], 1, 127, command.velocity)) return;
+            const auto& pitches = message["pitches"];
+            if (!pitches.is_array() || pitches.empty() || pitches.size() > command.pitches.size() ||
+                !integer(message["velocity"], 1, 127, command.velocity)) return;
             command.part = padboardPart;
             command.type = Command::On;
-            for (id value in pitches) {
+            for (const auto& value : pitches) {
                 int pitch;
                 if (!integer(value, 0, 127, pitch)) return;
                 const auto end = command.pitches.begin() + command.pitchCount;
                 if (std::find(command.pitches.begin(), end, pitch) != end) return;
                 command.pitches[command.pitchCount++] = static_cast<std::uint8_t>(pitch);
             }
-            if (command.pitchCount == 1 && [message[@"drum"] isEqual:@YES]) command.type = Command::DrumPad;
+            if (command.pitchCount == 1 && message["drum"] == true) command.type = Command::DrumPad;
         } else {
-            if (!integer(message[@"part"], 0, 1, command.part) ||
-                !integer(message[@"note"], 0, 127, command.note) ||
-                !integer(message[@"velocity"], 1, 127, command.velocity)) return;
+            if (!integer(message["part"], 0, 1, command.part) ||
+                !integer(message["note"], 0, 127, command.note) ||
+                !integer(message["velocity"], 1, 127, command.velocity)) return;
             if (type == "on") command.type = Command::On;
             else if (type == "schedule") {
                 int revision;
-                if (!integer(message[@"revision"], 0, INT32_MAX, revision) ||
-                    !numeric(message[@"beat"], -1e9, 1e9, command.beat) ||
-                    !numeric(message[@"until"], command.beat, command.beat + 8, command.until) ||
+                if (!integer(message["revision"], 0, INT32_MAX, revision) ||
+                    !numeric(message["beat"], -1e9, 1e9, command.beat) ||
+                    !numeric(message["until"], command.beat, command.beat + 8, command.until) ||
                     std::abs(command.beat - transport.beat) > 4) return;
                 command.type = Command::Schedule;
                 command.revision = static_cast<std::uint32_t>(revision);
@@ -427,20 +378,20 @@ struct Bridge::Impl {
 
     void status(mg_connection* connection, Client client, bool takeAccepted = false)
     {
-        send(connection, @{
-            @"type": @"hello", @"authorized": @(client.role != Role::guest),
-            @"owner": @(connection == active), @"editor": @(client.role == Role::editor),
-            @"takeAccepted": @(takeAccepted),
-            @"channels": @[@(config.channels[0] + 1), @(config.channels[1] + 1), @(config.channels[padboardPart] + 1)],
-            @"lan": @(config.lanEnabled), @"url": string(lanUrl),
-            @"homeUrl": lanNameReady ? @(lanHomeUrl) : @"", @"lanStatus": @(lanNameStatus),
-            @"pending": @(client.role == Role::editor ? pending != nullptr : pending == connection),
-            @"paired": @(!config.pairedDigest.empty()),
-            @"retriggerEdit": @(client.retriggerEdit),
-            @"retrigger": @{@"enabled": @(retrigger.enabled), @"rhythm": @(retrigger.rhythm),
-                @"velocity": @(retrigger.velocity), @"depth": @(retrigger.depth), @"seed": @(retrigger.seed)}
+        send(connection, {
+            {"type", "hello"}, {"authorized", client.role != Role::guest},
+            {"owner", connection == active}, {"editor", client.role == Role::editor},
+            {"takeAccepted", takeAccepted},
+            {"channels", Json::array({config.channels[0] + 1, config.channels[1] + 1, config.channels[padboardPart] + 1})},
+            {"lan", config.lanEnabled}, {"url", lanUrl},
+            {"homeUrl", lanNameReady ? lanHomeUrl : ""}, {"lanStatus", lanNameStatus},
+            {"pending", client.role == Role::editor ? pending != nullptr : pending == connection},
+            {"paired", !config.pairedDigest.empty()},
+            {"retriggerEdit", client.retriggerEdit},
+            {"retrigger", {{"enabled", retrigger.enabled}, {"rhythm", retrigger.rhythm},
+                {"velocity", retrigger.velocity}, {"depth", retrigger.depth}, {"seed", retrigger.seed}}}
 #ifdef WEBCHORDUS_NATIVE_FAUST
-            , @"faust": @YES, @"mode": @(config.outputMode)
+            , {"faust", true}, {"mode", config.outputMode}
 #endif
         });
     }
@@ -456,7 +407,7 @@ struct Bridge::Impl {
         auto nextNameRetry = 0.0;
         std::uint32_t scannedRequest = 0;
         while (!stopping.load()) {
-            @autoreleasepool {
+            {
                 bool enabled;
                 bool tabletConnected;
                 std::uint32_t request;
@@ -546,10 +497,10 @@ struct Bridge::Impl {
                 ArpEvent event;
                 while (performance.readArpEvent(event)) {
                     if (!active || event.generation != performance.currentGeneration()) continue;
-                    send(active, @{
-                        @"type": @"arpNote", @"on": @(event.on), @"id": @(event.key),
-                        @"index": @(event.index), @"division": @(event.division),
-                        @"note": @(event.note), @"velocity": @(event.velocity)
+                    send(active, {
+                        {"type", "arpNote"}, {"on", event.on}, {"id", event.key},
+                        {"index", event.index}, {"division", event.division},
+                        {"note", event.note}, {"velocity", event.velocity}
                     });
                 }
                 for (const auto& [socket, client] : clients) {
@@ -557,14 +508,14 @@ struct Bridge::Impl {
                     if (time >= nextStatus) status(socket, client);
                     if (client.role == Role::guest) continue;
                     const bool fresh = transport.valid && time - transport.time < 300;
-                    send(socket, @{
-                        @"type": @"transport", @"valid": @(fresh), @"playing": @(fresh && transport.playing),
-                        @"beat": @(transport.beat), @"bpm": @(transport.tempo), @"at": @(transport.time),
-                        @"revision": @(transport.revision), @"barRevision": @(transport.barRevision),
-                        @"loopOffset": @(transport.loopOffset), @"loopStart": @(transport.loopStart),
-                        @"loopEnd": @(transport.loopEnd), @"barStart": @(transport.barStart),
-                        @"boundaryBeat": @(transport.boundaryBeat), @"boundaryTime": @(transport.boundaryTime),
-                        @"numerator": @(transport.numerator), @"denominator": @(transport.denominator)
+                    send(socket, {
+                        {"type", "transport"}, {"valid", fresh}, {"playing", fresh && transport.playing},
+                        {"beat", transport.beat}, {"bpm", transport.tempo}, {"at", transport.time},
+                        {"revision", transport.revision}, {"barRevision", transport.barRevision},
+                        {"loopOffset", transport.loopOffset}, {"loopStart", transport.loopStart},
+                        {"loopEnd", transport.loopEnd}, {"barStart", transport.barStart},
+                        {"boundaryBeat", transport.boundaryBeat}, {"boundaryTime", transport.boundaryTime},
+                        {"numerator", transport.numerator}, {"denominator", transport.denominator}
                     });
                 }
                 if (time >= nextStatus) nextStatus = time + 200;
@@ -591,7 +542,7 @@ std::string Bridge::open(const std::filesystem::path& assets)
         impl->localPort = port.port;
         impl->worker = std::thread([self = impl.get()] { self->work(); });
     }
-    return "http://localhost:" + std::to_string(impl->localPort) + "/#editor=" + impl->editorKey;
+    return editorOrigin + std::to_string(impl->localPort) + "/#editor=" + impl->editorKey;
 }
 
 Settings Bridge::settings() const

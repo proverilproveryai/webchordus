@@ -35,7 +35,7 @@ function control(panel: HTMLElement, label: string, action: () => void): HTMLBut
 }
 
 const lanHints: Record<string, string> = {
-  offline: 'Подключите Mac к локальной сети.',
+  offline: 'Подключите компьютер к локальной сети.',
   probing: 'Проверяем имя webchordus.local…',
   portBusy: 'Порт 8765 занят. Используйте адрес по IP.',
   nameBusy: 'Имя webchordus.local уже занято. Используйте адрес по IP.',

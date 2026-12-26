@@ -1144,3 +1144,65 @@ test('MIDI Master routes, hot plug, Panic and clock under musical load', async (
   await page.waitForTimeout(80);
   expect(await messages()).toHaveLength(end);
 });
+
+test('MIDI routing remains editable offline on iPad and iPhone', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true });
+    Object.defineProperty(navigator, 'userAgent', { value: 'iPad' });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: undefined });
+  });
+  for (const [width, height] of [[1024, 768], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    await page.locator('#tab-routing').click();
+    await expect(page.locator('#midi-status')).toContainText('Web MIDI недоступен');
+    for (const [i, part] of ['padboard','upper','lower'].entries()) {
+      const channel = page.locator('#' + part + '-channel');
+      await expect(channel.locator('option')).toHaveCount(16);
+      await expect(channel).toHaveValue(String(width === 1024 ? i + 1 : 16 - i));
+      await channel.selectOption(String(16 - i));
+      await expect(page.locator('#' + part + '-port')).toBeDisabled();
+    }
+    await page.locator('#midi-diagnostics summary').click();
+    await expect(page.locator('#midi-diagnostics')).toContainText('Secure Context · да');
+    expect(await page.locator('#panel-routing').evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    await screenshot(page, 'midi-offline-' + width + '-' + test.info().project.name);
+  }
+});
+
+test('Web MIDI permission retry, empty port list and diagnostic traffic', async ({ page }) => {
+  await page.addInitScript(() => {
+    let denied = true;
+    const access = Object.assign(new EventTarget(), { outputs: new Map(), inputs: new Map() });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => {
+      if (denied) {
+        denied = false;
+        throw new DOMException('Denied', 'NotAllowedError');
+      }
+      return access;
+    } });
+    Object.assign(window, { attachOutput() {
+      access.outputs.set('test', { id: 'test', name: 'Test OUT', state: 'connected', send() {}, clear() {} });
+      access.dispatchEvent(new Event('statechange'));
+    } });
+  });
+  await open(page);
+  await page.locator('#tab-routing').click();
+  await page.locator('#lower-channel').selectOption('9');
+  await page.locator('#midi-enable').click();
+  await expect(page.locator('#midi-status')).toContainText('запрещён');
+  await page.locator('#midi-enable').click();
+  await expect(page.locator('#midi-status')).toContainText('не обнаружены');
+  await page.evaluate(() => (window as any).attachOutput());
+  await expect(page.locator('#midi-status')).toContainText('Подключено MIDI-выходов: 1');
+  await page.locator('#midi-diagnostics summary').click();
+  const diagnostic = page.locator('#midi-diagnostics');
+  await expect(diagnostic).toContainText('Test OUT');
+  await page.locator('.string').first().press('Space');
+  await expect(diagnostic).toContainText('Сообщения без Clock · 2');
+  await expect(diagnostic).toContainText('Test OUT · 88');
+  await page.locator('#web-sync input').first().check();
+  await page.locator('#transport-toggle').click();
+  await expect(diagnostic).toContainText(/Clock F8 · [1-9]/);
+  await page.locator('#transport-toggle').click();
+});

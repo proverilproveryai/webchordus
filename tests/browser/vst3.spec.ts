@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const assets = resolve(process.env.WEBCHORDUS_VST3_TEST_ASSETS ??
-  'dist-vst3/VST3/Release/webchordus.vst3/Contents/Resources/web');
+  `dist-vst3/${process.platform === 'win32' ? 'win' : 'mac'}/VST3/Release/webchordus.vst3/Contents/Resources/web`);
 const origin = 'http://webchordus.test';
 const types: Record<string, string> = {
   '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css',
@@ -191,7 +191,7 @@ test('Wi-Fi shows progress immediately and accepts a direct address after retry'
   await expect(progress).toBeVisible();
   server.state({ lanStatus: 'offline' });
   await expect(progress).toBeHidden();
-  await expect(screen.getByRole('status')).toHaveText('Подключите Mac к локальной сети.');
+  await expect(screen.getByRole('status')).toHaveText('Подключите компьютер к локальной сети.');
   await screen.getByRole('button', { name: 'Повторить подключение по Wi-Fi' }).click();
   await expect(progress).toBeVisible();
   await expect.poll(() => server.commands.filter(command => command.type === 'lan')).toHaveLength(2);

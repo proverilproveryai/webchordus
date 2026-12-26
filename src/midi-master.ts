@@ -11,9 +11,17 @@ export class MidiMaster {
   private source: InternalTransport;
   private failed: (id: string) => void;
 
-  constructor(source: InternalTransport, failed: (id: string) => void) {
+  private sent?: (id: string, status: number) => void;
+
+  constructor(source: InternalTransport, failed: (id: string) => void, sent?: (id: string, status: number) => void) {
+    this.sent = sent;
     this.source = source;
     this.failed = failed;
+  }
+
+  private send(t: Target, status: number, at?: number) {
+    t.port.send([status], at);
+    this.sent?.(t.port.id, status);
   }
 
   get active() {
@@ -36,14 +44,14 @@ export class MidiMaster {
       if (same && choice?.clock === t.clock && choice.transport === t.transport) continue;
       if (same && t.clock && choice?.clock) {
         if (s.state === 'playing' && t.transport && !choice.transport)
-          this.deliver(t, () => t.port.send([0xfc]));
+          this.deliver(t, () => this.send(t, 0xfc));
         t.transport = choice.transport;
         continue;
       }
       this.targets.delete(id);
       this.deliver(t, () => {
         if (t.clock) t.port.clear?.();
-        if (s.state === 'playing' && t.port.state !== 'disconnected' && t.transport && (!same || !choice?.transport)) t.port.send([0xfc]);
+        if (s.state === 'playing' && t.port.state !== 'disconnected' && t.transport && (!same || !choice?.transport)) this.send(t, 0xfc);
       });
     }
     for (const port of ports) {
@@ -58,7 +66,7 @@ export class MidiMaster {
     for (const t of this.targets.values()) this.deliver(t, () => {
       if (t.clock && (event === 'stop' || event === 'tempo')) t.port.clear?.();
       if (t.port.state !== 'disconnected' && t.transport && event !== 'tempo') {
-        t.port.send([event === 'start' ? 0xfa : event === 'continue' ? 0xfb : 0xfc]);
+        this.send(t, event === 'start' ? 0xfa : event === 'continue' ? 0xfb : 0xfc);
       }
       // A tick already due at the exact tempo/stop boundary belongs to the old grid.
       if (event === 'start') t.next = 0;
@@ -83,7 +91,7 @@ export class MidiMaster {
         // A port without clear() cannot safely cancel future timestamps.
         const horizon = t.port.clear ? 45 : 0;
         while ((t.next - tick) * period <= horizon) {
-          t.port.send([0xf8], Math.max(now, now + (t.next - tick) * period));
+          this.send(t, 0xf8, Math.max(now, now + (t.next - tick) * period));
           t.next++;
         }
         if (!horizon) delay = Math.min(delay, (t.next - tick) * period);

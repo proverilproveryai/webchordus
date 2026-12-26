@@ -1,8 +1,28 @@
 # webchordus — контекст для нового чата
 
-## 26 декабря 2026 — этап 4 из 4, Validation & Release
+## 27 декабря 2026 — этап 5B, Cross-platform VST3
 
-**Остановка перед коммитом, push и публикацией.** Для этих действий нужно подтверждение пользователя. Все четыре этапа находятся в рабочем дереве main поверх d274dc5. Сначала проверить git status, включая новые файлы. Сброс к HEAD вернёт удалённый нативный USB MIDI и потеряет локальные изменения.
+**Контрольная точка перед коммитом пользователя.** HEAD 650e228, в дереве вместе лежат 5A и 5B. Коммита, установки в DAW, push и публикации не было. Учитывать новые файлы, включая .github/workflows/vst3.yml и замену bridge.mm на bridge.cpp.
+
+- [Сборка, установка и ручная проверка](VST3-PLAN.md). package.json, scripts/vst3.mjs и vst3/CMakeLists.txt выбирают Windows x64 или Apple Silicon, Node 24, SDK 3.8, отдельные каталоги Release, упаковку и Validator. Workflow запускается вручную, в GitHub не проверялся.
+- Общие plugin.cpp и bridge.cpp, CivetWeb и nlohmann/json. platform-mac.cpp, platform-win.cpp и platform.hpp отвечают за ресурсы, адрес сети и ключи. editor-win.cpp использует WebView2, Mac сохраняет editor.mm. lan-name.hpp и lan-name-win.cpp добавляют необязательный Bonjour с резервным IP. FUID, формат состояния и MIDI через DAW сохранены. В src/vst3-network.ts и tests/browser/vst3.spec.ts уточнён текст для обеих ОС.
+- Windows x64, MSVC, Node 24.14.0. Собраны win и win-faust (Faust 2.95.5). Каждый прошёл 47/47 Steinberg Validator, CTest 3/3 и 4/4 соответственно. Проверена конфигурация CMake с чистой загрузкой зависимостей. Команда mac на Windows корректно отклонена. Архивы test-results/release/webchordus-Windows-x64.zip и webchordus-Windows-x64-Faust.zip проверены, устанавливать один.
+- probe.cpp, probe-test.cpp и scripts/test-vst3-bridge.mjs. На обеих сборках тестовый хост подтвердил HTTP, авторизацию Chromium с реальным процессором, три MIDI-канала и отпускание, LAN по IP с того же ПК, pairing, перехват управления, повторный вход и отзыв токена. Playwright VST3 24/24. Сборки Pages с Max и Lab успешны. Node 101/101, инструмент 38 прошли и 16 пропущены, Lab 19 прошли и 5 пропущены по браузеру.
+- **Открытая ошибка проверки WebView2.** HWND и изменение размеров прошли, HTML получен (HTTP 200), авторизация встроенного редактора не прошла. В диагностике дочерние процессы завершались с 0xc0000022 и 0x31. Вне песочницы запуск недоступен. Повторить npm run test:vst3 -- --editor на обычной Windows с WebView2 Runtime. Если ошибка останется, проверить процессы Runtime и права профиля %LOCALAPPDATA%/webchordus/WebView2. Безопасность WebView2 не отключать.
+- Открыты Bitwig (не подключён), нативные жесты и звук в DAW, физический iPad, Bonjour .local, сборка и Validator после изменений на Mac. Программные тесты на Windows их не подтверждают.
+
+## 26 декабря 2026 — этап 5A, Web MIDI Fix
+
+Этап 5B впоследствии подтверждён. Не выполнять push и публикацию. Исходная main чистая, HEAD 650e228 включает этапы 1–4. Изменения 5A локальные.
+
+- Сверка https://proverilproveryai.github.io/webchordus/ до исправления — JS index-67pkpIS4.js и CSS совпали побайтово с локальной сборкой, HTML и манифест совпали после нормализации переводов строк. Панель оставалась скрытой до успешного requestMIDIAccess. Safari на iPadOS не предоставляет этот API. Исправление не опубликовано.
+- src/web-outputs.ts, src/midi-panel.ts, src/midi-master.ts, src/surface.css — три строки каналов доступны до разрешения и без устройств. Настройки сохраняются, выходы активны при обнаружении. Статусы и компактная диагностика показывают API, secure context, порты, сообщения и Clock. В VST3 аппаратного MIDI нет.
+- tests/browser/instrument.spec.ts — добавлены проверка каналов и сохранения без API, повтор запроса после отказа, пустой список и подключение порта, счётчики MIDI и Clock. Обновлены docs/USB-MIDI.md и этот HANDOFF.
+- На Windows Node 26.13.1 прошли build:pages, npm test 101/101, test:instrument 38 успешно, 16 пропущено по браузеру, git diff --check. Chromium и WebKit проверены программно. На 5B использовать Node 24.
+- В изолированных профилях Chrome 159 и Chromium 158 на Windows через реальный Web MIDI обнаружен FLOW 8 MIDI OUT. Для автоматической выдачи разрешения в тестовых контекстах Playwright использованы midi и midi-sysex, само приложение вызывает requestMIDIAccess() без SysEx. Проверка перечисления портов без отправки сообщений на оборудование. Открыто — физические Digitakt, iPad и macOS. [Варианты подключения](USB-MIDI.md).
+- Сборка dist с index-BGYxGZ85.js. Архив test-results/release/webchordus-Pages-5A.zip проверен побайтово. Снимок эмуляции без API — test-results/routing-5a.png. Старый архив этапа 4 не содержит исправления.
+
+## История — этап 4, Validation & Release
 
 ### Итоги локальной приёмки
 

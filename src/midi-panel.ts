@@ -138,7 +138,7 @@ export function setupMidiPanel(
 
   button.hidden = typeof navigator.requestMIDIAccess !== 'function' || (pages && !window.isSecureContext);
   if (pages && button.hidden) status.textContent = window.isSecureContext
-    ? 'Web MIDI недоступен в этом браузере.' : 'Для Web MIDI откройте HTTPS или localhost.';
+    ? 'Web MIDI недоступен в этом браузере. Каналы можно настроить без подключения.' : 'Для Web MIDI откройте HTTPS или localhost.';
 
   button.addEventListener('click', async () => {
     button.disabled = true;
@@ -153,8 +153,11 @@ export function setupMidiPanel(
       });
       button.hidden = true;
       updatePorts(true);
-    } catch {
-      status.textContent = 'Не удалось получить доступ к MIDI.';
+    } catch (error) {
+      status.textContent = web && error instanceof DOMException &&
+        ['SecurityError', 'NotAllowedError'].includes(error.name)
+        ? 'Доступ к MIDI запрещён. Проверьте разрешения сайта и повторите подключение.'
+        : 'Не удалось получить доступ к MIDI.';
       button.disabled = false;
     }
   });

@@ -1580,8 +1580,20 @@ button.primary:enabled, #live-pair:enabled {
 #web-outputs fieldset { min-width: 0; padding: 5px; border: var(--line); margin: 0 0 5px; }
 #web-outputs legend { font-weight: 650; max-width: 100%; overflow-wrap: anywhere; }
 #web-outputs label { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 40px; }
-#web-outputs .web-part { display: grid; grid-template-columns: auto minmax(0, 1fr) 64px; gap: 6px; }
-#web-outputs .web-part label:not(:first-of-type) { display: grid; gap: 2px; }
+#web-outputs .web-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1.35fr) 60px;
+  align-items: center;
+  gap: 4px;
+  font-size: .82rem;
+  padding: 2px 4px;
+  margin: 0;
+}
+#web-outputs .web-part + .web-part { border-block-start: 0; }
+#web-outputs .web-part[aria-hidden] { border-block-end: var(--line); }
+#web-outputs .web-part strong { overflow-wrap: anywhere; }
+#web-outputs .web-part label { justify-content: center; }
+#web-outputs .web-part span:nth-child(2) { text-align: center; }
 #web-outputs select { width: 100%; min-width: 0; min-height: 38px; }
 #web-outputs input { width: 21px; height: 21px; accent-color: var(--blue); }
 #web-outputs button { min-height: 40px; padding-inline: .5rem; }
@@ -1593,3 +1605,7 @@ button.primary:enabled, #live-pair:enabled {
 @media (max-width: 579px) {
   [data-web-pads] #padboard[data-mode="drum"] .padboard-body { grid-template-columns: 26px minmax(0, 1fr); }
 }
+
+#web-outputs #midi-status { margin: 0; font-size: .82rem; }
+#midi-diagnostics { overflow-wrap: anywhere; font-size: .8rem; line-height: 1.5; }
+#midi-diagnostics summary { cursor: pointer; color: var(--blue); padding-block: 8px; }

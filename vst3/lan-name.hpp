@@ -1,6 +1,8 @@
 #pragma once
 
+#ifndef _WIN32
 #include <dns_sd.h>
+#endif
 
 namespace webchordus {
 
@@ -22,9 +24,14 @@ public:
     Status status() const { return state; }
 
 private:
+#ifdef _WIN32
+    struct Bonjour;
+    Bonjour* connection = nullptr;
+#else
     static void DNSSD_API registered(DNSServiceRef, DNSRecordRef, DNSServiceFlags,
                                      DNSServiceErrorType error, void* context);
     DNSServiceRef connection = nullptr;
+#endif
     Status state = Idle;
 };
 

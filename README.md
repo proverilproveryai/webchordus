@@ -4,7 +4,7 @@
 
 Для нового чата используйте [мастер-промпт](docs/MASTER-PROMPT.md). Архитектура, сборка, сценарии проверки и открытые задачи описаны в [контексте проекта](docs/HANDOFF.md).
 
-Для macOS Apple Silicon доступны [сборка webchordus VST3 и инструкция подключения внешнего устройства](docs/VST3-PLAN.md). [webchordus Probe](docs/VST3-PROBE.md) остаётся инструментом проверки маршрутизации и записи в Bitwig.
+Для Windows x64 и macOS Apple Silicon доступны [сборка webchordus VST3 и инструкция подключения внешнего устройства](docs/VST3-PLAN.md). [webchordus Probe](docs/VST3-PROBE.md) остаётся инструментом проверки маршрутизации и записи в Bitwig.
 
 В автономной версии и VST3 доступны аккорды, арфа, Arp, Euclidean и [Padboard](docs/padboard/plan.md). В браузере темп задаёт внутренний транспорт. В VST3 транспорт и аппаратные выходы настраиваются в DAW. Max for Live сохраняет два игровых окна и управление транспортом из Live.
 

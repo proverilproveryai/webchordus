@@ -7,6 +7,12 @@
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
 
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/gui/iplugview.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -23,6 +29,20 @@ void check(bool passed, const char* message)
 {
     if (!passed) throw std::runtime_error(message);
 }
+
+class EndpointReceiver final : public U::Implements<U::Directly<IConnectionPoint>> {
+public:
+    std::string url;
+    tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API notify(IMessage* message) override {
+        const void* bytes = nullptr;
+        uint32 size = 0;
+        if (message->getAttributes()->getBinary("url", bytes, size) != kResultOk || !bytes) return kResultFalse;
+        url.assign(static_cast<const char*>(bytes), size);
+        return kResultOk;
+    }
+};
 
 class Host {
 public:
@@ -120,6 +140,66 @@ public:
         }
     }
 
+    void bridgeTest(bool editor)
+    {
+        auto receiver = owned(new EndpointReceiver);
+        auto point = U::cast<IConnectionPoint>(component);
+        check(point && point->connect(receiver) == kResultOk, "Cannot connect to processor");
+        HostMessage message;
+        message.setMessageID("webchordus.endpoint");
+        check(point->notify(&message) == kResultOk && (receiver->url.find("http://localhost:") == 0 || receiver->url.find("http://127.0.0.1:") == 0),
+              "Cannot start the native bridge");
+        point->disconnect(receiver);
+#ifdef _WIN32
+        if (editor) {
+            const auto classes = module->getFactory().classInfos();
+            auto it = std::find_if(classes.begin(), classes.end(), [](const auto& c) {
+                return c.category() == kVstComponentControllerClass;
+            });
+            check(it != classes.end(), "Controller missing");
+            auto controller = module->getFactory().createInstance<IEditController>(it->ID());
+            check(controller && controller->initialize(&application) == kResultOk, "Cannot initialize controller");
+            auto peer = U::cast<IConnectionPoint>(controller);
+            check(peer && peer->connect(point) == kResultOk && point->connect(peer) == kResultOk, "Controller connection failed");
+            auto view = owned(controller->createView(ViewType::kEditor));
+            auto parent = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 1130, 715, nullptr, nullptr, nullptr, nullptr);
+            check(parent && view && view->attached(parent, kPlatformTypeHWND) == kResultOk, "Cannot attach HWND");
+            ViewRect size{0, 0, 844, 390};
+            check(view->checkSizeConstraint(&size) == kResultTrue && size.getHeight() == 420 &&
+                  view->onSize(&size) == kResultTrue, "Wrong editor constraints");
+            auto pump = [](DWORD ms) {
+                auto end = GetTickCount64() + ms;
+                while (GetTickCount64() < end) {
+                    MSG msg{};
+                    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    Sleep(5);
+                }
+            };
+            pump(5000);
+            std::cout << receiver->url << std::endl;
+            pump(4000);
+            view->removed();
+            view = nullptr;
+            DestroyWindow(parent);
+            peer->disconnect(point);
+            point->disconnect(peer);
+            controller->terminate();
+            return;
+        }
+#endif
+        std::cout << receiver->url << std::endl;
+        std::string command;
+        while (std::getline(std::cin, command) && command == "block") {
+            block(0, 120, false);
+            std::cout << held.size();
+            for (const auto& [channel, note, id] : held) std::cout << " " << channel + 1 << "/" << note;
+            std::cout << std::endl;
+        }
+    }
+
     IComponent& stateComponent() { return *component; }
 
     std::set<std::tuple<int16, int16, int32>> held;
@@ -189,6 +269,10 @@ void testProductState(const char* path)
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && (std::string_view(argv[1]) == "--bridge" || std::string_view(argv[1]) == "--editor")) {
+            Host(argv[2]).bridgeTest(std::string_view(argv[1]) == "--editor");
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--state") {
             testProductState(argv[2]);
             std::cout << "VST3 default channels and migration of saved state verified.\n";

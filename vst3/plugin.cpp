@@ -9,11 +9,10 @@
 #include "public.sdk/source/vst/vstaudioeffect.h"
 #include "public.sdk/source/vst/vsteditcontroller.h"
 
-#include <CoreFoundation/CoreFoundation.h>
+#include "platform.hpp"
 #include <chrono>
 #include <cstring>
 
-extern CFBundleRef ghInst; // Bundle received from the host by the SDK macOS entry point.
 
 namespace {
 using namespace Steinberg;
@@ -23,18 +22,6 @@ using namespace webchordus;
 const FUID processorId(0x1B7B098E, 0x9766466D, 0x8B469A46, 0x96E32921);
 const FUID controllerId(0xC95502BA, 0xC11B476D, 0xBFB66DCB, 0x0561A327);
 constexpr char endpointMessage[] = "webchordus.endpoint";
-
-std::filesystem::path webAssets()
-{
-    const auto bundle = ghInst;
-    if (!bundle) return {};
-    const auto url = CFBundleCopyResourcesDirectoryURL(bundle);
-    if (!url) return {};
-    std::array<UInt8, 4096> path{};
-    const auto valid = CFURLGetFileSystemRepresentation(url, true, path.data(), path.size());
-    CFRelease(url);
-    return valid ? std::filesystem::path(reinterpret_cast<const char*>(path.data())) / "web" : std::filesystem::path{};
-}
 
 Transport snapshot(const ProcessContext* context)
 {

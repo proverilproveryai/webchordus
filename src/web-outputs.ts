@@ -34,10 +34,48 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   title.textContent = 'Padboard · нет MIDI';
   const panel = document.createElement('section');
   panel.id = 'web-outputs';
-  panel.hidden = true;
+
   panel.innerHTML = '<header><h3>MIDI Out</h3><button id="transport-continue" disabled>Continue</button>' +
     '<button id="midi-panic">Panic</button></header><div id="web-parts"></div><h3>MIDI Sync Out</h3><div id="web-sync"></div>';
   get('panel-routing').querySelector('.routing-header')!.after(panel);
+  const diagnostics = document.createElement('details');
+  diagnostics.id = 'midi-diagnostics';
+  diagnostics.innerHTML = '<summary>Диагностика MIDI</summary><div></div><div></div><div></div>';
+  panel.prepend(status);
+  get('web-parts').after(diagnostics);
+  get('web-parts').innerHTML = '<div class="web-part" aria-hidden="true"><span>Партия</span>' +
+    '<span>Out</span><span>Выход</span><span>Канал</span></div>';
+  const [capability, list, traffic] = diagnostics.querySelectorAll('div');
+  const available = typeof navigator.requestMIDIAccess === 'function';
+  capability.textContent = 'Web MIDI · ' + (available ? 'есть' : 'нет') + ' / Secure Context · ' +
+    (window.isSecureContext ? 'да' : 'нет');
+  let messages = 0, clocks = 0, last = '—';
+  let pendingRender = false;
+  function renderTraffic() {
+    pendingRender = false;
+    traffic.textContent = 'Сообщения без Clock · ' + messages + ' / Clock F8 · ' + clocks + ' / ' +
+      source.read(performance.now()).bpm + ' BPM · ' + last;
+  }
+  function sent(id: string, code: number, bytes?: number[]) {
+    if (code === 0xf8) ++clocks;
+    else {
+      ++messages;
+      last = (connected.get(id)?.name || id) + ' · ' +
+        (bytes ?? [code]).map(b => b.toString(16).padStart(2, '0')).join(' ').toUpperCase();
+    }
+    if (diagnostics.open && !pendingRender) {
+      pendingRender = true;
+      window.setTimeout(renderTraffic, 150);
+    }
+  }
+  diagnostics.addEventListener('toggle', renderTraffic);
+  function send(port: MIDIOutput, bytes: number[]) {
+    port.send(bytes);
+    sent(port.id, bytes[0], bytes);
+  }
+  const sync = get('web-sync');
+  const syncHeading = sync.previousElementSibling as HTMLElement;
+  let authorized = false;
   const resume = get('transport-continue') as HTMLButtonElement;
   // The transport UI is mounted before this panel.
   resume.addEventListener('click', () => {
@@ -55,9 +93,10 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     field.id = 'midi-' + part + '-route';
     field.className = 'web-part';
     field.hidden = false;
-    field.innerHTML = '<legend>' + titles[index] + '</legend><label><input type="checkbox" id="' + name +
-      '-out"> Out</label><label>Выход<select id="' + name + '-port"></select></label>' +
-      '<label>Канал<select id="' + name + '-channel"></select></label>';
+    field.setAttribute('aria-label', titles[index]);
+    field.innerHTML = '<strong>' + titles[index] + '</strong><label><input type="checkbox" id="' + name +
+      '-out" aria-label="MIDI Out ' + titles[index] + '"></label><select aria-label="Выход ' + titles[index] +
+      '" id="' + name + '-port"></select><select aria-label="Канал ' + titles[index] + '" id="' + name + '-channel"></select>';
     get('web-parts').append(field);
     const enabled = get(name + '-out') as HTMLInputElement;
     const port = get(name + '-port') as HTMLSelectElement;
@@ -82,7 +121,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     remember(id);
   }
 
-  const master = new MidiMaster(source, failed);
+  const master = new MidiMaster(source, failed, sent);
   let timer: number | undefined;
   function pump(now = performance.now()) {
     window.clearTimeout(timer);
@@ -93,6 +132,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
 
   function change(event: TransportEvent, now: number) {
     master.change(event, now);
+    if (diagnostics.open) renderTraffic();
     resume.disabled = source.read(now).state !== 'stopped' || !source.read(now).beat;
     pump(now);
   }
@@ -107,10 +147,10 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     try {
       for (const channel of channels) {
         const c = channel - 1;
-        port.send([0xb0 + c, 64, 0]);
-        port.send([0xb0 + c, 123, 0]);
-        port.send([0xb0 + c, 120, 0]);
-        port.send([0xe0 + c, 0, 64]);
+        send(port, [0xb0 + c, 64, 0]);
+        send(port, [0xb0 + c, 123, 0]);
+        send(port, [0xb0 + c, 120, 0]);
+        send(port, [0xe0 + c, 0, 64]);
       }
       pending.delete(port.id);
     } catch { failed(port.id); }
@@ -134,14 +174,14 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     for (const row of controls) {
       const { part, enabled, port, channel } = row;
       const linked = shared && part !== 'upper';
-      port.disabled = linked;
+      port.disabled = linked || !connected.size;
       const id = linked ? controls[1].id : row.id;
       port.value = id ?? '';
       const device = connected.get(id ?? '');
       choices[part] = { id: row.id, enabled: enabled.checked, channel: Number(channel.value) };
       if (enabled.checked && device) next[part] = {
         id: device.id, channel: Number(channel.value), send: bytes => {
-          if (device.state === 'connected') device.send(bytes);
+          if (device.state === 'connected') send(device, bytes);
         },
       };
     }
@@ -156,17 +196,19 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     catch { status.textContent = 'Настройки MIDI доступны до перезагрузки страницы.'; }
   }
 
-  function refresh(outputs: MIDIOutput[]) {
+  setupMidiRouting(value => { shared = value; apply(); });
+  for (const b of get('midi-routing').querySelectorAll<HTMLButtonElement>('button')) {
+    b.setAttribute('aria-pressed', String(shared === (b.dataset.value === 'shared')));
+  }
+
+  function refresh(outputs: MIDIOutput[], accessGranted = true) {
     const next = new Map(outputs.map(p => [p.id, p]));
-    if (!panel.hidden && next.size === connected.size && outputs.every(p => connected.get(p.id) === p)) return;
-    if (panel.hidden) {
-      panel.hidden = false;
-      setupMidiRouting(value => { shared = value; apply(); });
-      for (const b of get('midi-routing').querySelectorAll<HTMLButtonElement>('button')) {
-        b.setAttribute('aria-pressed', String(shared === (b.dataset.value === 'shared')));
-      }
-    }
-    status.textContent = outputs.length ? '' : 'MIDI-выходы не найдены.';
+    if (authorized && next.size === connected.size && outputs.every(p => connected.get(p.id) === p)) return;
+    authorized = accessGranted;
+    status.textContent = !authorized ? 'Подключите MIDI для выбора выходов.' : outputs.length
+      ? 'Подключено MIDI-выходов: ' + outputs.length : 'Устройства MIDI не обнаружены.';
+    list.textContent = 'Выходы · ' + (outputs.map(outputName).join(', ') || (authorized ? 'нет' : 'нет доступа'));
+    syncHeading.hidden = sync.hidden = !outputs.length;
     for (const [id, previous] of connected) {
       if (next.get(id) === previous) continue;
       remember(id);
@@ -183,18 +225,17 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     }
     for (const row of controls) {
       if (row.id === undefined && outputs.length) row.id = outputs.length === 1 ? outputs[0].id : '';
-      row.port.replaceChildren(new Option('Не выбран', ''));
+      row.port.replaceChildren(new Option(outputs.length ? 'Не выбран' : 'Нет портов', ''));
       for (const p of outputs) row.port.add(new Option(outputName(p), p.id));
       for (const c of controls) if (c.id && !connected.has(c.id) && !Array.from(row.port.options).some(o => o.value === c.id))
         row.port.add(new Option('Отключён · ' + c.id, c.id));
     }
-    const sync = get('web-sync');
     sync.replaceChildren();
     for (const p of outputs) {
       const stale = pending.get(p.id);
       if (stale) {
         if (flags.get(p.id)?.transport) {
-          try { p.send([0xfc]); } catch { failed(p.id); }
+          try { send(p, [0xfc]); } catch { failed(p.id); }
         }
         reset(p, stale);
       }
@@ -217,5 +258,6 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     }
     apply();
   }
+  refresh([], false);
   return { refresh, change, failed, stopExternal, hasOutputs: () => connected.size > 0 };
 }

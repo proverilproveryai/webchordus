@@ -19,7 +19,7 @@ npm run test:vst3:probe
 
 ```sh
 mkdir -p "$HOME/Library/Audio/Plug-Ins/VST3"
-ditto 'dist-vst3/VST3/Release/webchordus Probe.vst3' \
+ditto 'dist-vst3/mac-probe/VST3/Release/webchordus Probe.vst3' \
   "$HOME/Library/Audio/Plug-Ins/VST3/webchordus Probe.vst3"
 ```
 

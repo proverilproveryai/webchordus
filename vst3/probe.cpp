@@ -8,7 +8,11 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#ifdef __APPLE__
 #include <os/log.h>
+#else
+#include <cstdio>
+#endif
 
 namespace {
 using namespace Steinberg;
@@ -65,7 +69,12 @@ public:
 
     tresult PLUGIN_API terminate() override
     {
-        os_log(OS_LOG_DEFAULT, "webchordus Probe: blocks=%llu outputEvents=%llu transport=%llu playing=%llu contextFlags=0x%x on=(%llu,%llu) off=(%llu,%llu) rejected=%llu",
+#ifdef __APPLE__
+        os_log(OS_LOG_DEFAULT,
+#else
+        std::fprintf(stderr,
+#endif
+            "webchordus Probe: blocks=%llu outputEvents=%llu transport=%llu playing=%llu contextFlags=0x%x on=(%llu,%llu) off=(%llu,%llu) rejected=%llu",
             blocks, outputBlocks, transportBlocks, playingBlocks, contextFlags, noteOns[0],
             noteOns[1], noteOffs[0], noteOffs[1], rejectedEvents);
         return AudioEffect::terminate();
