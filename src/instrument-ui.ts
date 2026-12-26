@@ -11,6 +11,7 @@ import { Arpeggiator } from './arpeggiator.ts';
 import { EuclideanPulse } from './euclidean-pulse.ts';
 import { InternalTransport, type TransportSnapshot } from './transport.ts';
 import { mountPitchBend } from './pitch-bend.ts';
+import { WebPads } from './web-pads.ts';
 import { mountPadboard } from './padboard.ts';
 import type { PerformanceEvent } from './performance-events.ts';
 
@@ -79,8 +80,11 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     publish({ type: 'notes', at: performance.now(), notes: [note] });
     if (step) publish({ type: 'arp', ...step });
   }, () => padboard?.release(), settings => padboard?.setRetrigger(settings)) : undefined;
-  const padboard = vst ? mountPadboard(application, silence, vst.playPad, vst.configureRetrigger) : undefined;
-  const { midi, transport } = vst ?? setupMidiPanel(silence, runArps, sessionChanged);
+  const browser = vst ? undefined : setupMidiPanel(silence, runArps, sessionChanged, () => padboard?.release());
+  const { midi, transport } = vst ?? browser!;
+  const webPads = browser && application.hasAttribute('data-web-pads') ? new WebPads(browser.midi, transport, runArps) : undefined;
+  const backend = vst ?? webPads;
+  const padboard = backend ? mountPadboard(application, silence, backend.playPad, backend.configureRetrigger) : undefined;
   if (vst3) {
     audioButton.hidden = true;
     application.querySelectorAll<HTMLElement>('.signal-audio, .signal-outputs, .bend-wheel').forEach(element => {
@@ -107,8 +111,17 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   };
   const resetBends = ([['upper', 'Верхнее окно'], ['lower', 'Нижнее окно']] as const).map(([window, label]) => {
     const host = element(window + '-window').querySelector<HTMLElement>('.bend-wheel')!;
-    return mountPitchBend(host, 'Pitch Bend, ' + label, value => synth.setBend(window, value));
+    return mountPitchBend(host, 'Pitch Bend, ' + label, value => {
+      synth.setBend(window, value);
+      if (webPads) browser!.midi.bend(window, value);
+    });
   });
+  if (webPads) {
+    const reset = mountPitchBend(element('padboard').querySelector('.bend-wheel')!, 'Pitch Bend, Padboard',
+      value => browser!.midi.bend('pads', value));
+    resetBends.push(reset);
+    element('vst3-score-view').addEventListener('click', reset);
+  }
   const { upper, lower } = windows;
   let arpTimer: number | undefined;
   let lastTransport: Extract<PerformanceEvent, { type: 'transport' }> | undefined;
@@ -144,10 +157,11 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
       vst.syncArp(arp.nativeProgram());
     }
     const arpDue = vst ? Infinity : arp.update(snapshot, now) ?? Infinity;
-    const nextDue = Math.min(arpDue, pulse.update(snapshot, now) ?? Infinity);
+    if (webPads?.playing && snapshot.state !== 'playing') padboard?.release();
+    const nextDue = Math.min(webPads?.update(snapshot) ?? Infinity, arpDue, pulse.update(snapshot, now) ?? Infinity);
     if (arp.armed !== arpWasArmed || pulse.armed !== pulseWasArmed || pulse.currentStep !== pulseStep
         || pulse.patternRevision !== pattern) lower.refresh();
-    if (snapshot.state === 'playing' && ((!vst && arp.armed && arp.hasNotes) || pulse.armed)) {
+    if (snapshot.state === 'playing' && ((!vst && arp.armed && arp.hasNotes) || pulse.armed || webPads?.active)) {
       const delay = Math.max(1, Math.min(12, nextDue - performance.now()));
       arpTimer = window.setTimeout(() => runArps(), delay);
     }
@@ -253,11 +267,14 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     });
   });
 
-  const suspend = () => silence();
+  const suspend = () => {
+    browser?.stopExternal?.();
+    silence();
+  };
   document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
   window.addEventListener('pagehide', suspend);
   window.addEventListener('blur', () => {
-    if (suspendOnBlur) suspend();
+    if (suspendOnBlur || browser?.hasOutputs?.()) suspend();
     else {
       padboard?.release();
       for (const reset of resetBends) reset();
@@ -299,5 +316,5 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
 
   if (observer) publish({ type: 'chord', at: performance.now(), harmony: harmony.current });
   runArps();
-  return { silence, openDefaultSection };
+  return { silence: suspend, openDefaultSection };
 }

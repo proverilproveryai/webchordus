@@ -38,6 +38,12 @@ export class InternalTransport implements TransportSource {
     this.running = true;
   }
 
+  resume(now: number): void {
+    this.anchorTime = now;
+    this.revision++;
+    this.running = true;
+  }
+
   stop(now: number): void {
     this.anchorBeat = this.read(now).beat;
     this.running = false;

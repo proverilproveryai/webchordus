@@ -1,4 +1,3 @@
-import { mountRouting, type HardwareSession } from './vst3-routing.ts';
 import { ARP_DIVISIONS, type ArpProgram } from './arpeggiator.ts';
 import { DEFAULT_VELOCITY, type NoteEvent } from './instrument.ts';
 import type { PadAction, RetriggerSettings } from './padboard.ts';
@@ -16,7 +15,7 @@ type ClockPacket = {
   loopEnd: number; barStart: number; numerator: number; denominator: number;
   boundaryBeat: number; boundaryTime: number;
 };
-type Session = HardwareSession & {
+type Session = {
   authorized: boolean; owner: boolean; editor: boolean; channels: number[];
   lan: boolean; url: string; homeUrl?: string; lanStatus?: string; pending: boolean; paired: boolean;
   faust?: boolean; mode?: number; takeAccepted?: boolean; retrigger?: RetriggerSettings; retriggerEdit?: number;
@@ -154,8 +153,6 @@ export function setupVst3Network(
     });
   }
 
-  const hardware = mountRouting(routing, channelSelectors, send, silence);
-
   function send(message: Record<string, unknown>): boolean {
     if (socket?.readyState !== WebSocket.OPEN) return false;
     if (socket.bufferedAmount > 8192) {
@@ -258,7 +255,6 @@ export function setupVst3Network(
       selector.disabled = !playing;
       if (session?.channels[part] !== undefined) selector.value = String(session.channels[part]);
     }
-    if (playing && session) hardware.update(session, session.mode ?? 0);
     indicator.hidden = !startingLan;
     status.textContent = startingLan ? 'Включаем доступ по Wi-Fi…'
       : lanError && !playing ? lanError
@@ -345,7 +341,6 @@ export function setupVst3Network(
           clockOffset = { value: message.at - now + rtt / 2, rtt, at: now };
         }
       } else if (message.type === 'transport') {
-        hardware.clock(message.valid, message.playing, message.bpm);
         const stopped = latest?.playing && !message.playing;
         if (latest?.revision !== message.revision) lastArp = undefined;
         latest = { ...message as ClockPacket, received: now };
@@ -422,7 +417,7 @@ export function setupVst3Network(
     },
     playPad(action: PadAction) {
       if (action.pressed) {
-        if (!canPlay() || (session?.mode === 2 && !session.routes?.[padboardPart]?.hardware) || padVoices.has(action.pad)) return;
+        if (!canPlay() || session?.mode === 2 || padVoices.has(action.pad)) return;
         const id = ++nextId;
         if (send({ type: 'padOn', id, pitches: action.pitches, velocity: DEFAULT_VELOCITY,
                    ...(action.drum && { drum: true }) })) {

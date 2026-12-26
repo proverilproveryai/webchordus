@@ -77,7 +77,7 @@ Transport snapshot(const ProcessContext* context)
 
 class Processor final : public AudioEffect {
 public:
-    Processor() : bridge(performance, hardware) { setControllerClass(controllerId); }
+    Processor() : bridge(performance) { setControllerClass(controllerId); }
 
     static FUnknown* create(void*) { return static_cast<IAudioProcessor*>(new Processor); }
 
@@ -112,7 +112,7 @@ public:
 
     tresult PLUGIN_API setProcessing(TBool processing) override
     {
-        if (!processing) { performance.flush(); hardware.suspend(); }
+        if (!processing) performance.flush();
 #ifdef WEBCHORDUS_ARP_TRACE
         if (!processing) processingStops.fetch_add(1, std::memory_order_relaxed);
 #endif
@@ -124,7 +124,7 @@ public:
 
     tresult PLUGIN_API setActive(TBool state) override
     {
-        if (!state) { performance.flush(); hardware.suspend(); }
+        if (!state) performance.flush();
 #ifdef WEBCHORDUS_NATIVE_FAUST
         if (!state) resetAudio.store(true);
 #endif
@@ -136,11 +136,10 @@ public:
         if (!stream) return kInvalidArgument;
         IBStreamer io(stream, kLittleEndian);
         const auto config = bridge.settings();
-        return io.writeInt32(4) && io.writeInt32(config.channels[0]) && io.writeInt32(config.channels[1]) &&
+        return io.writeInt32(3) && io.writeInt32(config.channels[0]) && io.writeInt32(config.channels[1]) &&
             io.writeInt32(config.lanEnabled ? 1 : 0) && io.writeInt32(static_cast<int32>(config.pairedDigest.size())) &&
             (config.pairedDigest.empty() || io.writeRaw(config.pairedDigest.data(), 64) == 64) &&
-            io.writeInt32(config.outputMode) && io.writeInt32(config.channels[padboardPart]) &&
-            config.routing.save(io) ? kResultOk : kResultFalse;
+            io.writeInt32(config.outputMode) && io.writeInt32(config.channels[padboardPart]) ? kResultOk : kResultFalse;
     }
 
     tresult PLUGIN_API setState(IBStream* stream) override
@@ -164,7 +163,21 @@ public:
             return kResultFalse;
         if (version >= 3 && (!io.readInt32(config.channels[padboardPart]) ||
             config.channels[padboardPart] < 0 || config.channels[padboardPart] > 15)) return kResultFalse;
-        if (version >= 4 && !config.routing.load(io)) return kResultFalse;
+        // v4 appended three destinations and sixteen sync slots to the v3 state.
+        // Consume them before restoring, without retaining any device settings.
+        if (version == 4) {
+            int32 syncIds[16]{};
+            for (int i = 0; i < 19; ++i) {
+                int32 uid, flags;
+                if (!io.readInt32(uid) || !io.readInt32(flags) || flags < 0 || flags > 3 ||
+                    (!uid && (i < 3 ? (flags & 2) : flags))) return kResultFalse;
+                if (i >= 3 && uid) {
+                    for (auto previous : syncIds)
+                        if (previous == uid) return kResultFalse;
+                    syncIds[i - 3] = uid;
+                }
+            }
+        }
         bridge.restore(config);
         if (config.lanEnabled) bridge.open(webAssets());
         return kResultOk;
@@ -198,7 +211,6 @@ public:
 #ifdef WEBCHORDUS_ARP_TRACE
         clock.processingStops = processingStops.load(std::memory_order_relaxed);
 #endif
-        hardware.begin(clock, data.numSamples, processSetup.sampleRate, data.processMode == kRealtime);
         const auto mode = performance.getOutputMode();
 #ifdef WEBCHORDUS_NATIVE_FAUST
         if (mode != previousMode || resetAudio.exchange(false)) synth.clear();
@@ -226,14 +238,13 @@ public:
                 event.noteOff.noteId = note.id;
             }
             return data.outputEvents->addEvent(event) == kResultOk;
-        }, [this, mode](const OutputNote& note) {
-            hardware.play(note);
+        }
 #ifdef WEBCHORDUS_NATIVE_FAUST
+        , [this, mode](const OutputNote& note) {
             if (mode != 0) synth.push(note);
-#else
-            (void)mode;
+        }
 #endif
-        });
+        );
 #ifdef WEBCHORDUS_NATIVE_FAUST
         if (mode != 0) synth.render(data, performance.getChannel(0), performance.getChannel(1));
 #endif
@@ -242,7 +253,6 @@ public:
 
 private:
     Performance performance;
-    Hardware hardware;
     Bridge bridge;
 #ifdef WEBCHORDUS_ARP_TRACE
     std::atomic<std::uint32_t> processingStops{0};

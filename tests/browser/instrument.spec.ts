@@ -1,3 +1,4 @@
+import { compareModules } from './parity.ts';
 import { devices, expect, test, type Page } from '@playwright/test';
 import { build, transform } from 'esbuild';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -287,39 +288,23 @@ test('multitouch keeps chord and harp voices independent and a touch drag sets t
 
 test('Web MIDI routes change from shared to independent and Arp releases its notes', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium');
-  await page.addInitScript(() => {
-    const packets: number[][] = [];
-    Object.assign(window, { packets });
-    const output = {
-      id: 'midi-test', name: 'MIDI test', state: 'connected',
-      send: (bytes: number[]) => packets.push([...bytes]),
-    };
-    Object.defineProperty(navigator, 'requestMIDIAccess', {
-      value: async () => Object.assign(new EventTarget(), {
-        inputs: new Map(), outputs: new Map([[output.id, output]]),
-      }),
-    });
-  });
-  await open(page);
-  await page.locator('#tab-routing').click();
-  await page.locator('#midi-enable').click();
-  await expect(page.locator('#lower-port')).toHaveValue('midi-test');
+  await connectMidi(page);
   await page.locator('#midi-routing [data-value="shared"]').click();
-  await expect(page.locator('#midi-lower-route')).toBeHidden();
+  await expect(page.locator('#lower-port')).toBeDisabled();
   await page.locator('.string').first().press('Space');
   await page.locator('#midi-routing [data-value="split"]').click();
-  await expect(page.locator('#midi-lower-route')).toBeVisible();
+  await expect(page.locator('#lower-port')).toBeEnabled();
   await page.locator('.string').first().press('Space');
   const bytes = () => page.evaluate(() => (window as Window & { packets: number[][] }).packets);
-  expect((await bytes()).map(packet => packet[0])).toEqual([0x90, 0x80, 0x91, 0x81]);
+  expect((await bytes()).map(packet => packet[0])).toEqual([0x92, 0x82, 0x92, 0x82]);
   await armHarpArp(page);
   expect(await bytes()).toHaveLength(4);
   await page.locator('#transport-toggle').click();
   await expect.poll(async () => (await bytes()).length).toBeGreaterThan(4);
   await page.getByRole('button', { name: 'Арпеджиатор', exact: true }).click();
   const arpBytes = (await bytes()).slice(4);
-  expect(arpBytes.filter(packet => packet[0] === 0x91).map(packet => packet[1]))
-    .toEqual(arpBytes.filter(packet => packet[0] === 0x81).map(packet => packet[1]));
+  expect(arpBytes.filter(packet => packet[0] === 0x92).map(packet => packet[1]))
+    .toEqual(arpBytes.filter(packet => packet[0] === 0x82).map(packet => packet[1]));
 });
 
 test('Max web assets serve Atlas and reconnect approved phones', async ({ page }) => {
@@ -1001,4 +986,161 @@ test('audio graph filters the intended bands and modulates only the configured c
   expect(result.fast[0]).toBeCloseTo(result.fast[2], 2);
   expect(result.slow[0]).toBeCloseTo(result.slow[1], 2);
   expect(result.slow[0] - result.slow[2]).toBeGreaterThan(0.8);
+});
+
+for (const [device, width, height] of [['iPad', 1080, 810], ['iPhone', 844, 390]] as const) {
+  test('module parity on ' + device, async ({ page, browserName }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(name => {
+      Object.defineProperty(navigator, 'userAgent', { value: name });
+      Object.defineProperty(navigator, 'standalone', { value: true });
+    }, device);
+    await open(page);
+    await compareModules(page, 'web-' + browserName, device);
+  });
+}
+
+async function connectMidi(page: Page) {
+  await page.addInitScript(() => {
+    const packets: number[][] = [];
+    Object.assign(window, { packets });
+    const output = {
+      id: 'midi-test', name: 'MIDI test', state: 'connected',
+      send: (bytes: number[]) => packets.push([...bytes]),
+    };
+    Object.defineProperty(navigator, 'requestMIDIAccess', {
+      value: async () => Object.assign(new EventTarget(), {
+        inputs: new Map(), outputs: new Map([[output.id, output]]),
+      }),
+    });
+  });
+  await open(page);
+  await page.locator('#tab-routing').click();
+  await page.locator('#midi-enable').click();
+  await expect(page.locator('#lower-port')).toHaveValue('midi-test');
+}
+
+test('Padboard releases multiple touches, chord voices and retrigger on Stop', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium');
+  await connectMidi(page);
+  await page.locator('#padboard-channel').selectOption('10');
+  await page.locator('#vst3-pads-view').click();
+  const bytes = () => page.evaluate(() => (window as Window & { packets: number[][] }).packets);
+  const point = async (position: number, id: number) => {
+    const box = (await page.locator('[data-pad="' + position + '"]').boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2, id };
+  };
+  const client = await page.context().newCDPSession(page);
+  const first = await point(56, 1);
+  const second = await point(63, 2);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first, second] });
+  await expect.poll(bytes).toHaveLength(2);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(bytes).toHaveLength(4);
+  expect((await bytes()).map(p => p[0])).toEqual([153, 153, 137, 137]);
+  expect((await bytes())[0]).toEqual([153, 36, 90]);
+  await page.locator('[data-pad-mode="chord"]').click();
+  await page.locator('[data-pad="60"]').click();
+  expect((await bytes()).slice(4).map(p => p[0])).toEqual([153, 153, 153, 137, 137, 137]);
+  await page.locator('[data-pad-mode="drum"]').click();
+  await page.locator('#padboard-retrigger-toggle').click();
+  await page.locator('#transport-toggle').click();
+  await page.locator('[data-pad="56"]').hover();
+  await page.mouse.down();
+  await expect.poll(async () => (await bytes()).length).toBeGreaterThan(13);
+  await page.locator('#transport-toggle').evaluate(button => (button as HTMLButtonElement).click());
+  await page.mouse.up();
+  const sent = await bytes();
+  expect(sent.filter(p => p[0] === 153)).toHaveLength(sent.length / 2);
+  await expect(page.locator('[data-pad][data-pressed]')).toHaveCount(0);
+});
+
+test('MIDI Master routes, hot plug, Panic and clock under musical load', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium');
+  await page.addInitScript(() => {
+    const log: { id: string; data: number[]; time: number }[] = [];
+    const outputs = new Map(['A', 'B', 'C'].map(id => [id, {
+      id, name: 'Device ' + id, state: 'connected',
+      send: (data: number[], time = performance.now()) => log.push({ id, data, time }),
+      clear: () => { for (let i = log.length - 1; i >= 0; --i) {
+        if (log[i].id === id && log[i].time > performance.now()) log.splice(i, 1);
+      } },
+    }]));
+    const access = Object.assign(new EventTarget(), { outputs, inputs: new Map() });
+    Object.assign(window, { log, plug: (id: string, state: string) => {
+      outputs.get(id)!.state = state;
+      access.dispatchEvent(new Event('statechange'));
+    } });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
+  });
+  const messages = () => page.evaluate(() => (window as any).log as { id: string; data: number[]; time: number }[]);
+  const connect = async () => {
+    await page.locator('#tab-routing').click();
+    await page.locator('#midi-enable').click();
+  };
+  await open(page);
+  await connect();
+  for (const [i, name] of ['padboard', 'upper', 'lower'].entries()) {
+    await expect(page.locator('#' + name + '-channel')).toHaveValue(String(i + 1));
+    await page.locator('#' + name + '-port').selectOption('ABC'[i]);
+  }
+  const clock = page.locator('#web-sync input');
+  await clock.nth(0).check();
+  await clock.nth(1).check();
+  await clock.nth(3).check();
+  await page.reload();
+  await page.locator('#enter-fullscreen').click();
+  await connect();
+  await expect(clock.nth(0)).toBeChecked();
+  await expect(page.locator('#lower-port')).toHaveValue('C');
+  await page.locator('#lower-out').uncheck();
+  await page.locator('.string').first().press('Space');
+  expect(await messages()).toHaveLength(0);
+  await page.locator('#lower-out').check();
+  await page.locator('.hold').click();
+  await page.locator('.key').first().click();
+  await page.locator('#upper-channel').selectOption('16');
+  expect((await messages()).some(m => m.id === 'B' && m.data[0] === 129)).toBeTruthy();
+  await page.locator('#audio').click();
+  await expect(page.locator('#audio')).toHaveText('Звук включён');
+  await page.locator('#tab-effects').click();
+  await page.locator('#tab-fx-FX1').click();
+  await page.locator('#fx-FX1-type').selectOption('auto-wah');
+  await armHarpArp(page);
+  await page.locator('#transport-toggle').click();
+  await expect.poll(async () => (await messages()).filter(m => m.data[0] === 146 && m.id === 'C').length).toBeGreaterThan(3);
+  await euclidean(page);
+  await page.locator('.pulse .arp-toggle').click();
+  await expect(page.locator('.pulse')).toHaveAttribute('data-step', /^\d+$/);
+  await page.locator('#vst3-pads-view').click();
+  await page.locator('#padboard-retrigger-toggle').click();
+  await page.locator('[data-pad="56"]').hover();
+  await page.mouse.down();
+  await expect.poll(async () => (await messages()).filter(m => m.data[0] === 144 && m.id === 'A').length).toBeGreaterThan(3);
+  await page.mouse.up();
+  await page.locator('#transport-toggle').click();
+  const ticks = (await messages()).filter(m => m.data[0] === 248);
+  expect(ticks.every(m => m.id === 'A')).toBeTruthy();
+  expect(ticks.length).toBeGreaterThan(24);
+  const gaps = ticks.slice(1).map((t, i) => t.time - ticks[i].time);
+  expect(Math.min(...gaps)).toBeGreaterThan(0);
+  console.log('Clock timestamps under load', ticks.length, 'max gap ms', Math.max(...gaps));
+  await page.locator('#vst3-score-view').click();
+  await page.locator('#tab-routing').click();
+  await page.locator('#transport-continue').click();
+  await page.evaluate(() => (window as any).plug('A', 'disconnected'));
+  await expect(page.locator('#transport-toggle')).toHaveText('Start');
+  await page.evaluate(() => (window as any).plug('A', 'connected'));
+  await expect(page.locator('#padboard-port')).toHaveValue('A');
+  expect((await messages()).filter(m => m.id === 'B' && m.data[0] >= 248).map(m => m.data[0])).toEqual([250,252,251,252]);
+  await page.locator('#transport-toggle').click();
+  await page.locator('#midi-panic').click();
+  await expect(page.locator('#transport-toggle')).toHaveText('Start');
+  expect((await messages()).some(m => m.id === 'B' && m.data[0] === 191 && m.data[1] === 123)).toBeTruthy();
+  await page.locator('#transport-toggle').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('#transport-toggle')).toHaveText('Start');
+  const end = (await messages()).length;
+  await page.waitForTimeout(80);
+  expect(await messages()).toHaveLength(end);
 });

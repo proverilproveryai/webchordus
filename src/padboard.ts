@@ -51,7 +51,7 @@ export function mountPadboard(
     application.querySelector<HTMLButtonElement>('#vst3-pads-view')!,
   ];
   const score = application.querySelectorAll<HTMLElement>(
-    '#chords-heading, #visual-heading, #panel-chords, .editor-pane, #lower-window',
+    '#chords-heading, #visual-heading, .sections, #panel-chords, .editor-pane, #lower-window',
   );
   const layoutControls = panel.querySelector<HTMLElement>('.padboard-layout')!;
   const layoutButtons = layoutControls.querySelectorAll<HTMLButtonElement>('[data-pad-layout]');

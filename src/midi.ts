@@ -6,11 +6,15 @@ export type MidiRoute = {
   send: (bytes: number[]) => void;
 };
 
-type RoutedVoice = { window: PlayingWindow; route: MidiRoute; note: number; velocity: number };
+const parts = [...PLAYING_WINDOWS, 'pads'] as const;
+export type Part = typeof parts[number];
+type MidiEvent = NoteEvent | { window: 'pads'; voice: string; note: number; type: 'noteOn' | 'noteOff'; velocity: number };
+type RoutedVoice = { window: Part; route: MidiRoute; note: number; velocity: number };
 const keyOf = ({ route, note }: RoutedVoice) => JSON.stringify([route.id, route.channel, note]);
 
 export class MidiOutput {
-  private routes: Partial<Record<PlayingWindow, MidiRoute>> = {};
+  private routes: Partial<Record<Part, MidiRoute>> = {};
+  private bent = new Set<Part>();
   private voices = new Map<string, RoutedVoice>();
   private readonly onError: (id: string) => void;
 
@@ -22,9 +26,10 @@ export class MidiOutput {
     this.setRoutes({ ...this.routes, [window]: route });
   }
 
-  setRoutes(routes: Partial<Record<PlayingWindow, MidiRoute>>): void {
-    const changed = PLAYING_WINDOWS.filter(window =>
+  setRoutes(routes: Partial<Record<Part, MidiRoute>>): void {
+    const changed = parts.filter(window =>
       this.routes[window]?.id !== routes[window]?.id || this.routes[window]?.channel !== routes[window]?.channel);
+    for (const part of changed) this.center(part);
     this.routes = { ...routes };
     if (!changed.length) return;
     const nextVoices = new Map(this.voices);
@@ -34,7 +39,7 @@ export class MidiOutput {
     this.reconcile(nextVoices);
   }
 
-  play(events: readonly NoteEvent[]): void {
+  play(events: readonly MidiEvent[]): void {
     if (!events.length) return;
     const next = new Map(this.voices);
     for (const event of events) {
@@ -49,7 +54,23 @@ export class MidiOutput {
     this.reconcile(next);
   }
 
+  bend(part: Part, value: number): void {
+    const route = this.routes[part];
+    if (!route) return;
+    const raw = Math.max(0, Math.min(16383, Math.round(8192 + value * 8192)));
+    try {
+      route.send([0xe0 + route.channel - 1, raw & 127, raw >> 7]);
+      if (raw === 8192) this.bent.delete(part);
+      else this.bent.add(part);
+    } catch { this.onError(route.id); }
+  }
+
+  private center(part: Part): void {
+    if (this.bent.delete(part)) this.bend(part, 0);
+  }
+
   silence(): void {
+    for (const part of this.bent) this.center(part);
     this.reconcile(new Map());
   }
 
@@ -88,7 +109,7 @@ export class MidiOutput {
       for (const [voice, value] of this.voices) {
         if (value.route.id === id) this.voices.delete(voice);
       }
-      for (const window of PLAYING_WINDOWS) {
+      for (const window of parts) {
         if (this.routes[window]?.id === id) this.routes[window] = undefined;
       }
       this.onError(id);

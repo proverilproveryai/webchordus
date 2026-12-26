@@ -1,3 +1,4 @@
+import { compareModules } from './parity.ts';
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -10,7 +11,7 @@ const types: Record<string, string> = {
   '.json': 'application/json', '.woff2': 'font/woff2', '.png': 'image/png',
 };
 
-type MockSession = import('../../src/vst3-routing.ts').HardwareSession & {
+type MockSession = {
   authorized: boolean; owner: boolean; editor: boolean; lan: boolean;
   pending: boolean; paired: boolean; takeAccepted?: boolean;
   url?: string; homeUrl?: string; lanStatus?: string;
@@ -54,12 +55,6 @@ async function mockServer(page: Page, initial: Partial<MockSession> = {}, autoHe
         state(); // A periodic status with the previous profile can already be in transit.
         const { type: _type, edit, ...retrigger } = command;
         state({ retrigger, retriggerEdit: edit });
-      }
-      if (command.type === 'route' && session.routes) {
-        session.routes[command.part] = {
-          uid: command.uid, daw: Boolean(command.flags & 1), hardware: Boolean(command.flags & 2),
-        };
-        state();
       }
       if (command.type === 'channel') {
         session.channels[command.part] = command.channel;
@@ -878,44 +873,15 @@ test('editor stays on the pairing screen after approving iPad', async ({ page })
   await expect(page.getByRole('button', { name: 'Играть с этого устройства' })).toBeVisible();
 });
 
-for (const editor of [true, false]) {
-  test('hardware settings and hot plug ' + (editor ? 'editor' : 'LAN'), async ({ page }, info) => {
-    await page.setViewportSize({ width: 640, height: 390 });
-    const port = { uid: -42, name: 'Elektron / Digitakt', status: 'online' };
-    const server = await mockServer(page, {
-      editor, ports: [port, { ...port, uid: 3 }],
-      routes: [0, 1, 2].map(() => ({ uid: 0, hardware: false, daw: true })),
-    });
-    if (!editor) await page.addInitScript(() => {
-      Object.defineProperty(navigator, 'userAgent', { value: 'iPad' });
+for (const [device, width, height] of [['iPad', 1080, 810], ['iPhone', 844, 390]] as const) {
+  test('module parity on ' + device, async ({ page, browserName }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(name => {
+      Object.defineProperty(navigator, 'userAgent', { value: name });
       Object.defineProperty(navigator, 'standalone', { value: true });
-    });
-    await page.goto(origin + (editor ? '/#editor=local-test' : '/'));
-    await page.locator('#vst3-settings-open').click();
-    const dialog = page.locator('#vst3-settings');
-    const output = page.getByLabel('Выход Mac · Padboard');
-    await output.selectOption('-42');
-    await page.locator('#padboard-route').getByLabel('Hardware').check();
-    await expect.poll(() => server.commands).toContainEqual({ type: 'route', part: 2, uid: -42, flags: 3 });
-    await expect(dialog.getByLabel('Send Clock')).toHaveCount(2);
-    await dialog.getByLabel('Send Clock').first().click();
-    expect(server.commands.some(c => c.type === 'sync')).toBe(false);
-    await dialog.getByRole('button', { name: 'Подтвердить', exact: true }).click();
-    await expect.poll(() => server.commands).toContainEqual({ type: 'sync', uid: -42, flags: 1 });
-    server.state({ ports: [{ ...port, uid: 3 }], sync: [{ uid: -42, clock: true, transport: false }] });
-    await expect(dialog.locator('.hardware-midi').getByText('Порт · -42 · Отключён')).toBeVisible();
-    await expect(output).toHaveValue('-42');
-    server.state({ ports: [{ ...port, status: 'ready', name: 'Renamed' }] });
-    await expect(dialog.locator('.hardware-midi').getByText('Renamed · -42 · Открыт')).toBeVisible();
-    await expect(dialog.getByLabel('Send Clock')).toBeChecked();
-    await expect(dialog.getByLabel('Send Clock')).toHaveCount(1);
-    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await dialog.evaluate(el => { el.scrollTop = 0; });
-    await page.screenshot({ path: info.outputPath('routing.png') });
-    const previous = server.commands.length;
-    await dialog.getByText('Panic').click();
-    await expect.poll(() => server.commands.slice(previous)).toContainEqual({ type: 'silence' });
-    server.state({ owner: false });
-    await expect(dialog).toBeHidden();
+    }, device);
+    await mockServer(page, { editor: false, lan: true });
+    await page.goto(origin + '/');
+    await compareModules(page, 'vst3-' + browserName, device);
   });
 }

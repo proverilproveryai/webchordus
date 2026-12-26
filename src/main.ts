@@ -60,6 +60,21 @@ function layoutEditors(instrument: HTMLElement): HTMLElement {
     return visual;
   }
 
+  if (!live) {
+    const template = document.querySelector<HTMLTemplateElement>('#vst3-controls-template')!;
+    const controls = template.content.cloneNode(true) as DocumentFragment;
+    instrument.dataset.webPads = '';
+    const title = instrument.querySelector('h1')!;
+    const wordmark = document.createElement('span');
+    wordmark.textContent = title.textContent;
+    title.replaceChildren(wordmark);
+    instrument.querySelector('.screen-actions')!.prepend(controls.querySelector('.vst3-views')!);
+    instrument.append(controls.querySelector('#padboard')!);
+    const bend = document.createElement('div');
+    bend.className = 'bend-wheel';
+    instrument.querySelector('.padboard-body')!.prepend(bend);
+  }
+
   const visualTab = tabs.querySelector('#tab-chords')!;
   visualTab.id = 'tab-visual';
   visualTab.textContent = 'Визуализация';

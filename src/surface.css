@@ -1105,29 +1105,31 @@ button.primary:enabled, #live-pair:enabled {
 }
 
 /* VST3 shares the instrument's palette and uses lighter dividers for utility controls. */
-[data-vst3] {
+:is([data-vst3], [data-web-pads] #padboard) {
   --border: #c2bdb2;
   --line: 1px solid var(--border);
   --text: #000;
+}
+:is([data-vst3], [data-web-pads]) {
   --vst3-play-edge: #8d8479;
   --vst3-selected: #dce5ff;
   -webkit-tap-highlight-color: transparent;
 }
 [data-vst3][data-enter] { animation: none; }
 [data-vst3] .graphic:not([data-painted]) canvas { visibility: hidden; }
-[data-vst3] :is(.key, .padboard-pad, .string):not(.active, [data-pressed]) { border-color: var(--vst3-play-edge); }
-[data-vst3] .key.held:not(.active) { background: var(--vst3-selected); color: var(--blue); }
-[data-vst3] :where(button, select, input):focus-visible {
+:is([data-vst3], [data-web-pads]) :is(.key, .padboard-pad, .string):not(.active, [data-pressed]) { border-color: var(--vst3-play-edge); }
+:is([data-vst3], [data-web-pads]) .key.held:not(.active) { background: var(--vst3-selected); color: var(--blue); }
+:is([data-vst3], [data-web-pads]) :where(button, select, input):focus-visible {
   outline: 2px dashed var(--text);
   outline-offset: -3px;
 }
-[data-vst3] :where(button:disabled, select:disabled, input:disabled) { opacity: .56; }
-[data-vst3] :is(.key.selected, .padboard-pad[data-tonic]):not(.active, [data-pressed]) {
+:is([data-vst3], [data-web-pads]) :where(button:disabled, select:disabled, input:disabled) { opacity: .56; }
+:is([data-vst3], [data-web-pads]) :is(.key.selected, .padboard-pad[data-tonic]):not(.active, [data-pressed]) {
   outline: 1px solid var(--blue);
   outline-offset: -3px;
 }
-[data-vst3] :is(.key.active, .padboard-pad[data-pressed]):focus-visible { outline-color: var(--milk); }
-[data-vst3] :is(output, .tempo-digits, .knob-value) { font-variant-numeric: tabular-nums; }
+:is([data-vst3], [data-web-pads]) :is(.key.active, .padboard-pad[data-pressed]):focus-visible { outline-color: var(--milk); }
+:is([data-vst3], [data-web-pads]) :is(output, .tempo-digits, .knob-value) { font-variant-numeric: tabular-nums; }
 [data-vst3-rotate], [data-vst3-rotate] body { overflow: hidden; overscroll-behavior: none; }
 [data-vst3-rotate] #mobile-rotate {
   position: fixed;
@@ -1147,6 +1149,8 @@ button.primary:enabled, #live-pair:enabled {
 [data-production][data-playing] .instrument[data-vst3] { --lower-share: 33%; }
 [data-production] .instrument[data-vst3] .masthead { grid-template-columns: minmax(0, 1fr) auto; }
 [data-vst3] .performance-controls { display: none; }
+[data-web-pads] .masthead h1 { container-type: inline-size; min-width: 0; }
+[data-web-pads] .masthead h1 span { font-size: min(1em, 18cqw); }
 .vst3-header-controls, .vst3-views, .vst3-utilities { display: flex; align-items: center; gap: 5px; }
 .vst3-header-controls { grid-column: 2; grid-row: 1; min-width: 0; justify-self: end; }
 .vst3-icon-button {
@@ -1164,12 +1168,12 @@ button.primary:enabled, #live-pair:enabled {
   background: var(--blue);
   border-color: var(--blue);
 }
-[data-vst3] :is(.padboard-header .segments, .padboard-banks, .padboard-velocity) button[aria-pressed="true"] {
+[data-padboard] :is(.padboard-header .segments, .padboard-banks, .padboard-velocity) button[aria-pressed="true"] {
   color: var(--blue);
   background: var(--vst3-selected);
   border-color: var(--blue);
 }
-[data-vst3][data-padboard-drum] .scale-controls { display: none; }
+[data-padboard-drum] .scale-controls { display: none; }
 .vst3-icon-button.wifi-active { color: var(--blue); border-color: var(--blue); }
 .icon-wifi, .icon-wifi::before, .icon-wifi::after {
   border: 2px solid transparent;
@@ -1227,31 +1231,7 @@ button.primary:enabled, #live-pair:enabled {
 .vst3-settings-header h2, .vst3-connection p { margin: 0; }
 #vst3-settings #panel-routing { height: auto; overflow: visible; padding: 0; border: 0; }
 #vst3-settings .signal-route { grid-template-columns: minmax(0, 1fr) minmax(80px, 1fr); min-height: 0; }
-#vst3-settings #panel-routing .signal-midi {
-  grid-template-columns: minmax(60px, 1fr) auto auto;
-  align-items: center;
-  min-width: 0;
-}
-#vst3-settings .signal-route { grid-template-columns: minmax(76px, 1fr) minmax(250px, 2.6fr); }
-#vst3-settings .signal-midi > select { grid-column: 1 / -1; width: 100%; min-width: 0; }
-#vst3-settings label:has(input[type=checkbox]) {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 40px;
-  cursor: pointer;
-}
-#vst3-settings input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--blue); }
-#vst3-settings .hardware-midi { display: grid; width: 100%; gap: 8px; min-width: 0; }
-.hardware-midi fieldset { display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; }
-.hardware-midi legend { overflow-wrap: anywhere; max-width: 100%; }
-.hardware-confirm { border: var(--line); padding: 8px; }
-.hardware-confirm button { margin: 8px 8px 0 0; }
-.hardware-midi p { margin: 0; font-size: .85rem; }
-#vst3-settings .vst3-settings-header { position: sticky; top: -1px; background: var(--paper); z-index: 1; }
-@media (max-width: 410px) {
-  #vst3-settings .signal-route { grid-template-columns: minmax(0, 1fr); }
-}
+#vst3-settings .signal-midi { grid-template-columns: minmax(0, 1fr); }
 .vst3-connection { display: grid; gap: 10px; min-width: 0; }
 .vst3-connection :is(p, output) { overflow-wrap: anywhere; }
 .vst3-connection-status { display: flex; align-items: center; gap: .55em; }
@@ -1541,20 +1521,20 @@ button.primary:enabled, #live-pair:enabled {
     padding-inline: 3px;
     font-size: .68rem;
   }
-  [data-vst3-external] .padboard-header h2 {
+  :is([data-web-pads], [data-vst3-external]) .padboard-header h2 {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
     overflow: hidden;
     clip-path: inset(50%);
   }
-  [data-vst3-external] .padboard-header .padboard-mode { width: 100%; }
-  [data-vst3-external] .padboard-mode button { flex: 1; }
-  [data-vst3-external] .padboard-drum-tools { width: 100%; justify-content: space-between; gap: 3px; }
-  [data-vst3-external] .padboard-drum-tools button { padding-inline: .36rem; font-size: .76rem; }
-  [data-vst3-external] .padboard-transpose output { min-inline-size: 2rem; }
-  [data-vst3-external] .padboard-drum-tools #padboard-rhythm-value { display: none; }
-  [data-vst3-external] .padboard-banks button { min-inline-size: 0; }
+  :is([data-web-pads], [data-vst3-external]) .padboard-header .padboard-mode { width: 100%; }
+  :is([data-web-pads], [data-vst3-external]) .padboard-mode button { flex: 1; }
+  :is([data-web-pads], [data-vst3-external]) .padboard-drum-tools { width: 100%; justify-content: space-between; gap: 3px; }
+  :is([data-web-pads], [data-vst3-external]) .padboard-drum-tools button { padding-inline: .36rem; font-size: .76rem; }
+  :is([data-web-pads], [data-vst3-external]) .padboard-transpose output { min-inline-size: 2rem; }
+  :is([data-web-pads], [data-vst3-external]) .padboard-drum-tools #padboard-rhythm-value { display: none; }
+  :is([data-web-pads], [data-vst3-external]) .padboard-banks button { min-inline-size: 0; }
 }
 
 
@@ -1592,4 +1572,24 @@ button.primary:enabled, #live-pair:enabled {
   clip-path: none;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
+}
+
+#web-outputs { display: grid; width: 100%; gap: 8px; min-width: 0; }
+#web-outputs header, #web-sync fieldset { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+#web-outputs h3 { margin-right: auto; }
+#web-outputs fieldset { min-width: 0; padding: 5px; border: var(--line); margin: 0 0 5px; }
+#web-outputs legend { font-weight: 650; max-width: 100%; overflow-wrap: anywhere; }
+#web-outputs label { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 40px; }
+#web-outputs .web-part { display: grid; grid-template-columns: auto minmax(0, 1fr) 64px; gap: 6px; }
+#web-outputs .web-part label:not(:first-of-type) { display: grid; gap: 2px; }
+#web-outputs select { width: 100%; min-width: 0; min-height: 38px; }
+#web-outputs input { width: 21px; height: 21px; accent-color: var(--blue); }
+#web-outputs button { min-height: 40px; padding-inline: .5rem; }
+#midi-panic { color: var(--blue); border-color: var(--blue); }
+[data-web-pads] #padboard .padboard-body { grid-template-columns: 30px minmax(0, 1fr); }
+[data-web-pads] #padboard[data-mode="drum"] .padboard-body {
+  grid-template-columns: 30px minmax(0, 1fr) clamp(210px, 41%, 320px);
+}
+@media (max-width: 579px) {
+  [data-web-pads] #padboard[data-mode="drum"] .padboard-body { grid-template-columns: 26px minmax(0, 1fr); }
 }

@@ -1,3 +1,4 @@
+import { setupWebOutputs } from './web-outputs.ts';
 import { MidiClock } from './clock.ts';
 import { MidiOutput, type MidiRoute } from './midi.ts';
 import { PLAYING_WINDOWS, type PlayingWindow } from './instrument.ts';
@@ -17,14 +18,20 @@ export function setupMidiPanel(
   silence: (keepArpsArmed?: boolean) => void,
   transportChanged: (now?: number) => void,
   sessionChanged: LiveSessionChanged,
-): { midi: MidiOutput; transport: TransportSource } {
+  releasePads: () => void,
+): { midi: MidiOutput; transport: TransportSource; stopExternal?: () => void; hasOutputs?: () => boolean } {
   const button = get<HTMLButtonElement>('midi-enable');
   const status = get('midi-status');
   if (isLivePage()) {
     get('back-to-standalone').hidden = new URLSearchParams(location.search).get('from') !== 'pages';
     return setupLiveNetwork(silence, transportChanged, sessionChanged);
   }
-  const transport = setupInternalTransport(transportChanged);
+  const pages = !!document.querySelector('[data-web-pads]');
+  let web: ReturnType<typeof setupWebOutputs> | undefined;
+  const transport = setupInternalTransport((now, event) => {
+    web?.change(event, now);
+    transportChanged(now);
+  });
   const upperRoute = get('midi-upper-route');
   const lowerRoute = get('midi-lower-route');
   const primaryLabel = get('midi-primary-label');
@@ -43,11 +50,15 @@ export function setupMidiPanel(
   let monitorTimer: number | undefined;
 
   const midi = new MidiOutput(id => {
+    if (web) return web.failed(id);
     for (const slot of PLAYING_WINDOWS) {
       if (ports[slot].value === id) ports[slot].value = '';
     }
+
     status.textContent = 'Связь с MIDI-выходом прервана.';
   });
+
+  if (pages) web = setupWebOutputs(midi, transport, silence, releasePads, transportChanged);
 
   function renderClock(): void {
     const sample = clock.snapshot(performance.now());
@@ -105,16 +116,19 @@ export function setupMidiPanel(
   function updatePorts(initial = false): void {
     const outputs = Array.from(access?.outputs.values() ?? []).filter(port => port.state === 'connected');
     const inputs = Array.from(access?.inputs.values() ?? []).filter(port => port.state === 'connected');
-    for (const slot of PLAYING_WINDOWS) {
+    if (web) web.refresh(outputs);
+    else for (const slot of PLAYING_WINDOWS) {
       populate(ports[slot], outputs, initial && outputs.length === 1 ? outputs[0].id : undefined);
     }
     populate(clockPort, inputs);
     selectInput(clockPort.value);
-    status.textContent = outputs.length ? '' : 'MIDI-выходы не найдены.';
-    applyRoutes();
+    if (!web) {
+      status.textContent = outputs.length ? '' : 'MIDI-выходы не найдены.';
+      applyRoutes();
+    }
   }
 
-  for (const slot of PLAYING_WINDOWS) {
+  if (!web) for (const slot of PLAYING_WINDOWS) {
     for (let channel = 1; channel <= 16; channel++) channels[slot].add(new Option(String(channel), String(channel)));
     channels[slot].value = slot === 'upper' ? '1' : '2';
     channels[slot].addEventListener('change', applyRoutes);
@@ -122,15 +136,18 @@ export function setupMidiPanel(
   }
   clockPort.addEventListener('change', () => selectInput(clockPort.value));
 
-  button.hidden = typeof navigator.requestMIDIAccess !== 'function';
+  button.hidden = typeof navigator.requestMIDIAccess !== 'function' || (pages && !window.isSecureContext);
+  if (pages && button.hidden) status.textContent = window.isSecureContext
+    ? 'Web MIDI недоступен в этом браузере.' : 'Для Web MIDI откройте HTTPS или localhost.';
 
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
       access = await navigator.requestMIDIAccess();
       access.addEventListener('statechange', () => updatePorts());
-      upperRoute.hidden = clockSettings.hidden = false;
-      setupMidiRouting(value => {
+      clockSettings.hidden = false;
+      if (!web) upperRoute.hidden = false;
+      if (!web) setupMidiRouting(value => {
         shared = value;
         applyRoutes();
       });
@@ -141,5 +158,5 @@ export function setupMidiPanel(
       button.disabled = false;
     }
   });
-  return { midi, transport };
+  return { midi, transport, stopExternal: web?.stopExternal, hasOutputs: web?.hasOutputs };
 }

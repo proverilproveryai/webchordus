@@ -1,6 +1,8 @@
 import { InternalTransport } from './transport.ts';
 
-export function setupInternalTransport(transportChanged: (now?: number) => void): InternalTransport {
+export type TransportEvent = 'tempo' | 'start' | 'stop' | 'continue';
+
+export function setupInternalTransport(transportChanged: (now: number, event: TransportEvent) => void): InternalTransport {
   const transport = new InternalTransport();
   const toggle = document.querySelector<HTMLButtonElement>('#transport-toggle')!;
   const readout = document.querySelector<HTMLButtonElement>('#transport-tempo')!;
@@ -18,7 +20,7 @@ export function setupInternalTransport(transportChanged: (now?: number) => void)
     if (transport.read(now).bpm === next) return;
     transport.setTempo(next, now);
     readout.textContent = next + ' BPM';
-    transportChanged(now);
+    transportChanged(now, 'tempo');
   }
 
   toggle.addEventListener('click', () => {
@@ -27,7 +29,7 @@ export function setupInternalTransport(transportChanged: (now?: number) => void)
     if (start) transport.start(now);
     else transport.stop(now);
     toggle.textContent = start ? 'Stop' : 'Start';
-    transportChanged(now);
+    transportChanged(now, start ? 'start' : 'stop');
   });
 
   readout.addEventListener('pointerdown', event => {
