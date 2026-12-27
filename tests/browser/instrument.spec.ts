@@ -128,6 +128,10 @@ test('full screen uses the whole instrument and has a visible exit', async ({ pa
     await expect(page.locator('#instrument-fullscreen')).toBeInViewport();
     await page.locator('#instrument-fullscreen').click();
     await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName)).toBe('HTML');
+    await page.locator('#instrument-fullscreen').click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+    await page.locator('#instrument-fullscreen').click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName)).toBe('HTML');
   }
   await page.locator('.hold').click();
   await page.getByRole('button', { name: 'Dm', exact: true }).press('Space');
@@ -1288,4 +1292,96 @@ test('MIDI probe schedules one F8, clears it and allows manual queue bypass', as
   await page.locator('#transport-toggle').click();
   await page.locator('#transport-toggle').click();
   expect(await page.evaluate(() => (window as any).calls.at(-1))).toEqual([248, null]);
+});
+
+test('numeric MIDI IDs route three parts, direct formats, clear, filter and errors', async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: unknown[] = [];
+    const outputs = [0, 7].map(id => ({
+      id, name: 'Port ' + id, state: 'connected', clear() {},
+      send(bytes: number[] | Uint8Array, timestamp?: number) {
+        if (this.id !== id || (window as any).rejectMidi) throw Error('test rejection');
+        calls.push([id, ...bytes, bytes.constructor.name, arguments.length, typeof timestamp]);
+      },
+    }));
+    Object.assign(window, { calls });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({ outputs }) });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText(text: string) { (window as any).copied = text; } } });
+  });
+  await open(page);
+  await page.locator('#tab-routing').click();
+  await page.locator('#midi-enable').click();
+  for (const part of ['padboard','upper','lower']) await page.selectOption('#' + part + '-port', '7');
+  await page.locator('#web-sync input').nth(2).check();
+  await page.locator('#web-sync input').nth(3).check();
+  await page.locator('#transport-toggle').click();
+  await page.locator('.string').first().press('Space');
+  await page.locator('.key').first().press('Space');
+  await page.locator('#transport-toggle').click();
+  await page.locator('#vst3-pads-view').click();
+  await page.locator('[data-pad="56"]').click();
+  await page.locator('#vst3-score-view').click();
+  await page.locator('#tab-routing').click();
+  const calls = await page.evaluate(() => (window as any).calls as any[][]);
+  for (const ch of [0,1,2]) {
+    const on = calls.find(x => x[0] === 7 && x[1] === 144 + ch);
+    expect(on?.[3]).toBeGreaterThan(0);
+    expect(calls.some(x => x[1] === 128 + ch && x[2] === on![2] && x[3] === 0)).toBeTruthy();
+  }
+  await page.locator('#padboard-out').uncheck();
+  await page.locator('#midi-diagnostics summary').click();
+  await page.selectOption('#test-channel', '16');
+  const direct = page.locator('[data-test=direct]');
+  for (const format of ['array','array-ts','u8','u8-ts']) {
+    await page.selectOption('#note-format', format);
+    await direct.click();
+    const meta = [format.startsWith('u8') ? 'Uint8Array' : 'Array',
+      format.endsWith('ts') ? 2 : 1, format.endsWith('ts') ? 'number' : 'undefined'];
+    await expect.poll(() => page.evaluate(() => (window as any).calls.slice(-2))).toEqual([
+      [7,159,60,100,...meta],[7,143,60,0,...meta],
+    ]);
+  }
+  await page.evaluate(() => { (window as any).rejectMidi = true; });
+  await direct.click();
+  await page.locator('#midi-monitor summary').click();
+  await page.getByText('Копировать лог', { exact: true }).click();
+  const text = await page.evaluate(() => (window as any).copied);
+  expect(text).toContain('Test | Port 7 [number 7]');
+  expect(text).toContain('Harp | Port 7');
+  expect(text).toContain('Chords | Port 7');
+  expect(text).toContain('Padboard ');
+  expect(text).toContain('Ch 16 | 9F 3C 64 | Uint8Array');
+  expect(text).toContain('ERROR Error: test rejection');
+  expect(text).toContain('clear()');
+  expect(text).toContain('System | FA');
+  expect(text).not.toContain('System | F8');
+});
+
+test('WebKit fullscreen fallback toggles and recovers after rejection', async ({ page }) => {
+  await page.addInitScript(() => {
+    let element: Element | null = null;
+    let deny = true;
+    Object.defineProperties(document, {
+      fullscreenEnabled: { value: false },
+      webkitFullscreenEnabled: { value: true },
+      webkitFullscreenElement: { get: () => element },
+      webkitExitFullscreen: { value() {
+        element = null;
+        document.dispatchEvent(new Event('webkitfullscreenchange'));
+      } },
+    });
+    Object.defineProperty(Element.prototype, 'webkitRequestFullscreen', { value() {
+      if (deny) { deny = false; return Promise.reject(Error('denied')); }
+      element = document.documentElement;
+      document.dispatchEvent(new Event('webkitfullscreenchange'));
+    } });
+  });
+  await open(page);
+  const button = page.locator('#instrument-fullscreen');
+  await button.click();
+  await expect(page.locator('#fullscreen-notice')).toBeVisible();
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
 });

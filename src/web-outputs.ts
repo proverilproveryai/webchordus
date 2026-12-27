@@ -1,3 +1,4 @@
+import { setupMidiMonitor } from './midi-monitor.ts';
 import { MidiMaster, type SyncFlags, type SyncOutput } from './midi-master.ts';
 import type { MidiOutput, MidiRoute, Part } from './midi.ts';
 import type { InternalTransport } from './transport.ts';
@@ -70,8 +71,10 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     }
   }
   diagnostics.addEventListener('toggle', renderTraffic);
-  function send(port: MIDIOutput, bytes: number[]) {
-    port.send(bytes);
+  const monitor = setupMidiMonitor(panel);
+  function send(port: MIDIOutput, bytes: number[], origin = 'Reset', format = 'array') {
+    const packet = format.startsWith('u8') ? new Uint8Array(bytes) : bytes;
+    monitor.transmit(port, packet, origin, format.endsWith('-ts') ? performance.now() : undefined);
     sent(port.id, bytes[0], bytes);
   }
   const sync = get('web-sync');
@@ -127,10 +130,15 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   probe.id = 'midi-probe';
   probe.innerHTML = `
     <label>Тестовый маршрут <select aria-label="Тестовый маршрут"></select></label>
+    <label>Формат нот и Bend <select id="note-format">
+      <option value="array">Array</option><option value="array-ts">Array + timestamp</option>
+      <option value="u8">Uint8Array</option><option value="u8-ts">Uint8Array + timestamp</option>
+    </select></label>
+    <label>Канал тестовых нот <select id="test-channel"><option value="">Как в партии</option></select></label>
     <div class="probe-mode"></div>
     <label><input type="checkbox"> Clock с timestamps на этом порту</label>
     <div class="probe-actions">
-      <button data-test="note">Нота · 48</button><button data-test="poly">3 ноты · 96</button>
+      <button data-test="direct">Прямая нота 60 · 100</button><button data-test="note">Нота · 48</button><button data-test="poly">3 ноты · 96</button>
       <button data-test="bend">Pitch Bend</button>
       <button data-test="timestamp">F8 +500 мс</button><button data-test="clear">F8 + clear()</button>
     </div>
@@ -140,6 +148,9 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     Счётчик отправки не измеряет точность.</div>`;
   diagnostics.append(probe);
   const selector = probe.querySelector('select')!;
+  const encoding = probe.querySelector<HTMLSelectElement>('#note-format')!;
+  const testChannel = probe.querySelector<HTMLSelectElement>('#test-channel')!;
+  for (let ch = 1; ch <= 16; ch++) testChannel.add(new Option(String(ch), String(ch)));
   const report = probe.querySelector<HTMLElement>('[role=status]')!;
   const mode = probe.querySelector<HTMLElement>('.probe-mode')!;
   const queue = probe.querySelector('input')!;
@@ -153,9 +164,10 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   let finish: (() => void) | undefined;
 
   function target() {
-    const route = routes[selector.value as Part];
-    const port = route && connected.get(route.id);
-    return route && port ? { port: port as MIDIOutput & SyncOutput, c: route.channel - 1 } : undefined;
+    const row = controls[selector.selectedIndex];
+    const port = connected.get(row.port.value);
+    return port && typeof port.send === 'function' ?
+      { port: port as MIDIOutput & SyncOutput, c: Number(testChannel.value || row.channel.value) - 1 } : undefined;
   }
 
   function showMode() {
@@ -165,11 +177,19 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     mode.textContent = selected ? (selected.port.name || selected.port.id) + ' · Ch ' + (selected.c + 1) +
       (master.scheduled(selected.port) ? ' · clear() есть · timestamps требуют проверки'
         : ' · Clock без очереди · ' + (typeof selected.port.clear === 'function' ? 'планирование отключено' : 'нет clear()'))
-      : 'Включите Out и выберите доступный выход партии.';
+      : 'Выберите доступный выход партии. Прямой тест обходит Out.';
     for (const button of tests) button.disabled = !selected || source.read(performance.now()).state === 'playing' ||
       (['timestamp', 'clear'].includes(button.dataset.test!) && !master.scheduled(selected.port));
   }
-  selector.onchange = () => { finish?.(); report.textContent = ''; showMode(); };
+  let noteFormat = encoding.value;
+  encoding.onchange = () => {
+    finish?.();
+    silence();
+    noteFormat = encoding.value;
+    monitor.log('Note format ' + noteFormat);
+    apply();
+  };
+  selector.onchange = testChannel.onchange = () => { finish?.(); report.textContent = ''; showMode(); };
   for (const button of tests) button.onclick = () => {
     finish?.();
     const selected = target();
@@ -183,9 +203,9 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     silence();
     if (test === 'timestamp' || test === 'clear') {
       try {
-        port.send([0xf8], performance.now() + 500);
+        monitor.transmit(port, [0xf8], 'Test', performance.now() + 500);
         sent(port.id, 0xf8);
-        if (test === 'clear') port.clear!();
+        if (test === 'clear') monitor.transmit(port, null, 'Test');
         report.textContent = test === 'clear' ? 'Вызван clear(). Проверьте отсутствие F8 на входе.'
           : 'Вызов принят. Проверьте задержку F8 на входе через 500 мс.';
       } catch {
@@ -196,22 +216,24 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
       return;
     }
     const notes = test === 'poly' ? [60, 64, 67] : [60];
-    const velocity = test === 'note' ? 48 : 96;
+    const velocity = test === 'direct' ? 100 : test === 'note' ? 48 : 96;
+    const format = origin === 'Reset' ? 'array' : encoding.value;
+    const direct = (bytes: number[]) => send(port, bytes, 'Test', format);
     const release = () => {
       window.clearTimeout(timeout);
       finish = undefined;
       const off = notes.map(n => [0x80 + c, n, 0]);
       if (test === 'bend') off.push([0xe0 + c, 0, 64]);
       for (const packet of off) {
-        try { send(port, packet); }
+        try { direct(packet); }
         catch { report.textContent = 'Ошибка отпускания. Нажмите Panic.'; failed(port.id); }
       }
     };
     const timeout = window.setTimeout(release, 450);
     finish = release;
     try {
-      for (const n of notes) send(port, [0x90 + c, n, velocity]);
-      if (test === 'bend') send(port, [0xe0 + c, 0, 96]);
+      for (const n of notes) direct([0x90 + c, n, velocity]);
+      if (test === 'bend') direct([0xe0 + c, 0, 96]);
       report.textContent = 'Вызов принят. Проверьте звучание и отпускание на устройстве.';
     } catch {
       release();
@@ -270,6 +292,15 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     }
   });
 
+  function eventSource(part: Part) {
+    if (part === 'pads') return 'Padboard ' + (get('padboard').dataset.mode ?? '');
+    const host = get(part + '-window');
+    if (host.dataset.module === 'pulse') return 'Euclidean';
+    if (host.dataset.module === 'harp')
+      return host.querySelector('.harp-arp-toggle[aria-pressed=true]') ? 'Arp' : 'Harp';
+    return 'Chords';
+  }
+
   function apply() {
     finish?.();
     const next: typeof routes = {};
@@ -282,9 +313,12 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
       port.value = id ?? '';
       const device = connected.get(id ?? '');
       choices[part] = { id: row.id, enabled: enabled.checked, channel: Number(channel.value) };
-      if (enabled.checked && device && typeof device.send === 'function') next[part] = {
+      const valid = device && typeof device.send === 'function';
+      monitor.log('Route ' + titles[parts.indexOf(part)] + ' | ' + (device?.name || id || '—') +
+        ' [' + (id || '—') + '] | Ch ' + channel.value + ' | ' + (!enabled.checked ? 'Out off' : valid ? 'OK' : 'no output'));
+      if (enabled.checked && valid) next[part] = {
         id: device.id, channel: Number(channel.value), send: bytes => {
-          if (device.state !== 'disconnected') send(device, bytes);
+          send(device, bytes, eventSource(part), noteFormat);
         },
       };
     }
@@ -306,12 +340,14 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   }
 
   function refresh(outputs: MIDIOutput[], accessGranted = true) {
+    outputs = outputs.map(monitor.normalize);
     const next = new Map(outputs.map(p => [p.id, p]));
     const unchanged = authorized && next.size === connected.size && outputs.every(p => connected.get(p.id) === p);
     status.textContent = !accessGranted ? 'Подключите MIDI для выбора выходов.' : outputs.length
       ? 'Подключено MIDI-выходов: ' + outputs.length : 'Устройства MIDI не обнаружены.';
-    if (unchanged) { showMode(); return; }
+    if (unchanged) { midi.setRoutes(routes); showMode(); return; }
     finish?.();
+    monitor.log('Outputs ' + outputs.map(p => p.name + ' [' + p.id + '] ' + (p.state ?? '?')).join(', '));
     authorized = accessGranted;
     list.textContent = 'Выходы · ' + (outputs.map(p => outputName(p) + (typeof p.send === 'function' ? '' : ' · нет send()')).join(', ') || (authorized ? 'нет' : 'нет доступа'));
     syncHeading.hidden = sync.hidden = !outputs.length;

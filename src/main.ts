@@ -169,14 +169,52 @@ function mountAtlasControls(application: HTMLElement, visual: HTMLElement) {
   };
 }
 
-function syncFullscreen(): void {
-  if (fullscreen) fullscreen.hidden = embedded || standalone || !document.fullscreenEnabled || Boolean(document.fullscreenElement);
+const webkit = document as Document & {
+  webkitFullscreenElement?: Element;
+  webkitFullscreenEnabled?: boolean;
+  webkitExitFullscreen?: () => void | Promise<void>;
+};
+const webkitRoot = root as HTMLElement & { webkitRequestFullscreen?: () => void | Promise<void> };
+const activeScreen = () => document.fullscreenElement || webkit.webkitFullscreenElement;
+function screenApi() {
+  if (document.fullscreenEnabled !== false && typeof root.requestFullscreen === 'function' &&
+      typeof document.exitFullscreen === 'function') {
+    return { enter: () => root.requestFullscreen(), exit: () => document.exitFullscreen() };
+  }
+  if (webkit.webkitFullscreenEnabled !== false && typeof webkitRoot.webkitRequestFullscreen === 'function' &&
+      typeof webkit.webkitExitFullscreen === 'function') {
+    return { enter: () => webkitRoot.webkitRequestFullscreen!(), exit: () => webkit.webkitExitFullscreen!() };
+  }
 }
 
-function requestFullscreen(): void {
-  if (!standalone && document.fullscreenEnabled && !document.fullscreenElement) {
-    void root.requestFullscreen().catch(syncFullscreen);
-  }
+function syncFullscreen(): void {
+  if (!fullscreen) return;
+  const active = Boolean(activeScreen());
+  fullscreen.hidden = embedded || standalone || (!active && !screenApi());
+  fullscreen.textContent = active ? 'Свернуть' : 'На весь экран';
+  fullscreen.setAttribute('aria-pressed', String(active));
+}
+
+let noticeTimer = 0;
+function fullscreenError() {
+  syncFullscreen();
+  const notice = application?.querySelector<HTMLElement>('#fullscreen-notice');
+  if (!notice) return;
+  notice.hidden = false;
+  window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => { notice.hidden = true; }, 3500);
+}
+
+async function requestFullscreen(): Promise<void> {
+  const api = screenApi();
+  if (!api || standalone || embedded) return;
+  try {
+    const notice = application?.querySelector<HTMLElement>('#fullscreen-notice');
+    if (notice) notice.hidden = true;
+    if (activeScreen()) await api.exit();
+    else await api.enter();
+    syncFullscreen();
+  } catch { fullscreenError(); }
 }
 
 function showInstrument(): void {
@@ -220,7 +258,7 @@ function leaveInstrument(): void {
   wantsInstrument = false;
   hideInstrument();
   enter.focus({ preventScroll: true });
-  if (document.fullscreenElement) void document.exitFullscreen().catch(syncFullscreen);
+  if (activeScreen()) void requestFullscreen();
 }
 
 const pages = !live && !vst3;
@@ -276,10 +314,11 @@ enter.textContent = standalone && !live && !vst3 ? 'Играть автоном�
 enter.addEventListener('click', () => {
   if (needsInstallation() || !orientationAllowed()) return;
   wantsInstrument = true;
-  if (!pages) requestFullscreen();
+  if (!pages && !activeScreen()) void requestFullscreen();
   showInstrument();
 });
-document.addEventListener('fullscreenchange', syncFullscreen);
+for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, syncFullscreen);
+for (const name of ['fullscreenerror', 'webkitfullscreenerror']) document.addEventListener(name, fullscreenError);
 if (mobile || mobileVst) {
   root.dataset.mobile = '';
   document.querySelector('#mobile-install-address')!.textContent = new URL('./', location.href).href;
