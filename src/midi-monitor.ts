@@ -103,5 +103,10 @@ export function setupMidiMonitor(parent: HTMLElement) {
     return (port.name || 'MIDI') + ' [' + typeof raw.get(port)?.id + ' ' + port.id + '] ' +
       (port.state ?? '?') + '/' + (port.connection ?? '?');
   }
-  return { log, normalize, transmit, describe, setFormat(value: string) { format = value; } };
+  function receive(port: MIDIInput, byte: number, at: number, payload: number[] = []) {
+    if (byte === 0xf8 && !clock.checked) return;
+    log('IN | ' + (port.name || port.id) + ' [' + port.id + '] | System | ' +
+      [byte, ...payload].map(b => b.toString(16).padStart(2, '0')).join(' ').toUpperCase() + ' | received', at);
+  }
+  return { log, receive, normalize, transmit, describe, setFormat(value: string) { format = value; } };
 }

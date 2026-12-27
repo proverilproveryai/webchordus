@@ -58,7 +58,7 @@ export function setupMidiPanel(
     status.textContent = 'Связь с MIDI-выходом прервана.';
   });
 
-  if (pages) web = setupWebOutputs(midi, transport, silence, releasePads);
+  if (pages) web = setupWebOutputs(midi, transport, silence, releasePads, transportChanged);
 
   function renderClock(): void {
     const sample = clock.snapshot(performance.now());
@@ -123,8 +123,19 @@ export function setupMidiPanel(
     };
     if (typeof outputMap.forEach === 'function') outputMap.forEach(add);
     else for (const port of outputMap.values()) add(port);
-    if (web) web.refresh(outputs);
-    else for (const slot of PLAYING_WINDOWS) {
+    if (web) {
+      const inputs: MIDIInput[] = [];
+      const map = access?.inputs;
+      if (map) {
+        const addInput = (input: MIDIInput) => { if (input.state !== 'disconnected') inputs.push(input); };
+        if (typeof map.forEach === 'function') map.forEach(addInput);
+        else if (typeof map.values === 'function') for (const input of map.values()) addInput(input);
+      }
+      web.refreshInputs(inputs);
+      web.refresh(outputs);
+      return;
+    }
+    for (const slot of PLAYING_WINDOWS) {
       populate(ports[slot], outputs, initial && outputs.length === 1 ? outputs[0].id : undefined);
     }
     const inputMap = access?.inputs;
@@ -145,7 +156,7 @@ export function setupMidiPanel(
     channels[slot].addEventListener('change', applyRoutes);
     ports[slot].addEventListener('change', applyRoutes);
   }
-  clockPort.addEventListener('change', () => selectInput(clockPort.value));
+  if (!web) clockPort.addEventListener('change', () => selectInput(clockPort.value));
 
   button.hidden = typeof navigator.requestMIDIAccess !== 'function';
   if (pages && button.hidden) status.textContent = window.isSecureContext
@@ -162,6 +173,7 @@ export function setupMidiPanel(
   function refreshWeb() {
     try { updatePorts(); }
     catch {
+      web?.refreshInputs([]);
       web?.refresh([]);
       status.textContent = 'Не удалось прочитать MIDI-выходы. Повторите подключение.';
     }
@@ -203,5 +215,5 @@ export function setupMidiPanel(
       button.disabled = false;
     }
   });
-  return { midi, transport, stopExternal: web?.stopExternal, hasOutputs: web?.hasOutputs };
+  return { midi, transport: web?.transport ?? transport, stopExternal: web?.stopExternal, hasOutputs: web?.hasOutputs };
 }

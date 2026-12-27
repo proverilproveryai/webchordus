@@ -1581,3 +1581,139 @@ test('MIDI late bridge and delayed network open do not steal USB or its clock', 
   expect(calls).toContain('close');
   for (const code of [146,130,250,248,252]) expect(calls).toContain('USB ' + code);
 });
+
+async function externalRig(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    const input = { id: 0, name: 'Network Session 1', state: 'connected', onmidimessage: null as any };
+    const packets: number[][] = [];
+    const usb = { id: 'usb', name: 'Digitakt', state: 'connected',
+      send(bytes: number[]) { packets.push(Array.from(bytes)); }, clear() {} };
+    const access = Object.assign(new EventTarget(), {
+      inputs: [input], outputs: [usb, { ...usb, id: 'rtp', name: 'Session 1' }],
+    });
+    const incoming = (...data: number[]) => input.onmidimessage?.({ data: new Uint8Array(data), timeStamp: performance.now() });
+    Object.assign(window, { packets, incoming, access, input,
+      stream() {
+        incoming(250);
+        // Preserve the sender's 120 BPM timestamps even when WebKit batches callbacks.
+        let next = performance.now();
+        const id = setInterval(() => {
+          const now = performance.now();
+          while (next <= now) {
+            input.onmidimessage?.({ data: new Uint8Array([248]), timeStamp: next });
+            next += 2500 / 120;
+          }
+        }, 12);
+        (window as any).end = () => clearInterval(id);
+      },
+    });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
+  });
+  await open(page);
+  await page.locator('#tab-midi').click();
+  await page.locator('#midi-enable').click();
+  await page.selectOption('#midi-output', 'usb');
+  await page.selectOption('#clock-port', '0');
+  await page.locator('#web-sync input').first().check();
+  await page.locator('#web-sync input').last().check();
+  await page.selectOption('#clock-mode', 'external');
+  await expect(page.locator('#clock-thru')).not.toBeChecked();
+  await expect(page.locator('#transport-tempo')).toBeDisabled();
+  await expect(page.locator('#web-sync')).toBeHidden();
+  return { errors, packets: () => page.evaluate(() => (window as any).packets as number[][]) };
+}
+
+test('External Clock takes transport exclusively, forwards once and blocks the return path', async ({ page }) => {
+  const { errors, packets } = await externalRig(page);
+  await page.evaluate(() => (window as any).incoming(144, 60, 90, 250, 248, 252));
+  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/IN .* FA /);
+  expect(await packets()).toEqual([]);
+  await page.locator('#clock-thru').check();
+  await page.locator('#midi-monitor input').check();
+  await page.evaluate(() => {
+    const { incoming } = window as any;
+    incoming(242, 16, 0);
+    incoming(251);
+    for (let i = 0; i < 24; ++i) incoming(248);
+    incoming(252);
+    incoming(144,64,100);
+  });
+  expect(await packets()).toEqual([[242,16,0],[251],...Array.from({ length: 24 }, () => [248]),[252]]);
+  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/IN .* F8 /);
+  await page.selectOption('#midi-output', 'rtp');
+  await expect(page.locator('#clock-thru')).toBeDisabled();
+  await expect(page.locator('#clock-thru')).not.toBeChecked();
+  await page.evaluate(() => (window as any).incoming(250,248,252));
+  expect(await packets()).toHaveLength(27);
+  await page.selectOption('#midi-output', 'usb');
+  await page.selectOption('#clock-mode', 'internal');
+  await expect(page.locator('#web-sync input').first()).toBeChecked();
+  await expect(page.locator('#transport-toggle')).toBeEnabled();
+  await page.evaluate(() => (window as any).incoming(250,248,252));
+  expect(await packets()).toHaveLength(27);
+  expect(errors).toEqual([]);
+});
+
+test('External Clock drives Arp, Euclidean and Retrigger and stops on loss', async ({ page }) => {
+  const { errors, packets } = await externalRig(page);
+  await page.locator('#clock-thru').check();
+  await armHarpArp(page);
+  await page.evaluate(() => (window as any).stream());
+  await expect.poll(async () => (await packets()).filter(p => p[0] === 146).length).toBeGreaterThan(2);
+  await expect(page.locator('#clock-in')).toHaveAttribute('data-on', '');
+  await expect(page.locator('#clock-out')).toHaveAttribute('data-on', '');
+  await expect(page.locator('#transport-tempo')).toHaveText('120.0 BPM');
+  await euclidean(page);
+  await page.locator('.pulse .arp-toggle').click();
+  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/ms . Euclidean /);
+  await page.locator('#vst3-pads-view').click();
+  await page.locator('#padboard-retrigger-toggle').click();
+  await page.locator('[data-pad="56"]').hover();
+  await page.mouse.down();
+  await expect.poll(async () => (await packets()).filter(p => p[0] === 144).length).toBeGreaterThan(1);
+  await page.evaluate(() => (window as any).end());
+  await expect(page.locator('.instrument')).toHaveAttribute('data-transport', 'lost');
+  await page.mouse.up();
+  const log = await packets();
+  expect(log.filter(p => p[0] === 252)).toHaveLength(1);
+  for (const code of [144,146]) {
+    expect(log.filter(p => p[0] === code)).toHaveLength(log.filter(p => p[0] === code - 16).length);
+  }
+  await page.evaluate(() => (window as any).incoming(248));
+  await expect(page.locator('.instrument')).toHaveAttribute('data-transport', 'stopped');
+  await expect(page.locator('#clock-thru')).not.toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+test('External Clock disconnect releases notes, reconnect waits for transport', async ({ page }) => {
+  const { errors, packets } = await externalRig(page);
+  await page.locator('#clock-thru').check();
+  await page.evaluate(() => (window as any).stream());
+  await page.locator('.hold').click();
+  await page.locator('.key').first().click();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.end();
+    w.input.state = 'disconnected';
+    w.access.dispatchEvent(new Event('statechange'));
+  });
+  await expect(page.locator('#clock-state')).toContainText('отключён');
+  const log = await packets();
+  expect(log.filter(p => p[0] === 145).length).toBeGreaterThan(0);
+  expect(log.filter(p => p[0] === 129)).toHaveLength(log.filter(p => p[0] === 145).length);
+  expect(log.filter(p => p[0] === 252)).toHaveLength(1);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.input.state = 'connected';
+    w.access.dispatchEvent(new Event('statechange'));
+    w.incoming(248);
+  });
+  await expect(page.locator('.instrument')).toHaveAttribute('data-transport', 'stopped');
+  await page.evaluate(() => (window as any).incoming(251, 248));
+  await expect(page.locator('.instrument')).toHaveAttribute('data-transport', 'playing');
+  await page.evaluate(() => (window as any).incoming(252));
+  await expect(page.locator('.instrument')).toHaveAttribute('data-transport', 'stopped');
+  expect(errors).toEqual([]);
+});

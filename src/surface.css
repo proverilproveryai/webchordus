@@ -1663,3 +1663,18 @@ button.primary:enabled, #live-pair:enabled {
   margin: auto; width: fit-content; padding: 10px; background: var(--paper);
   border: var(--line); font-size: .85rem; pointer-events: none;
 }
+
+#web-clock { display: grid; gap: 4px; border-block-start: var(--line); padding-block-start: 5px; }
+#web-clock label { white-space: nowrap; justify-content: space-between; }
+#web-clock select { max-width: 68%; }
+#web-clock #thru-label { justify-content: start; }
+#clock-lights { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 15px; font-size: .78rem; font-weight: 650; }
+#clock-lights span::before {
+  content: ''; display: inline-block; width: .66em; height: .66em; margin-right: 5px;
+  border: 1px solid currentColor; border-radius: 50%;
+}
+#clock-lights [data-on] { color: var(--blue); }
+#clock-lights [data-on]::before { background: currentColor; }
+#web-clock #clock-state { margin-inline-start: auto; overflow-wrap: anywhere; }
+[data-web-pads][data-clock="external"] #transport-tempo { white-space: nowrap; padding-inline: 3px; font-size: .77rem; }
+[data-web-pads][data-clock="external"] #internal-transport button:disabled { opacity: 1; cursor: default; }

@@ -1,5 +1,17 @@
 # webchordus — контекст для нового чата
 
+## Этап 5A.5 — External MIDI Clock в Pages
+
+База 49b977b. Пользователь подтвердил передачу нот и Clock из предыдущей версии в Bitwig по RTP. Обратное направление требует физической проверки. VST3 заморожен. Коммита, push и публикации нет.
+
+- Новый файл `src/web-sync.ts` нужно включить в коммит. Вместе с `src/midi-panel.ts`, `src/web-outputs.ts`, `src/midi-monitor.ts` и `src/surface.css` он добавляет MIDI Input, Internal / External, BPM, индикаторы, журнал входящей синхронизации и Clock Thru. Внутренний генератор `midi-master.ts` не менялся. В External его выходы отключены.
+- `src/clock.ts` получает 24 F8 на четверть, FA/FB/FC и Song Position Pointer. Темп оценивается по времени последних импульсов с сокращением окна при изменении BPM. Фаза корректируется плавно. Arp, Euclidean, Retrigger и эффекты используют общий транспорт. После Start или Continue движение начинается с первого F8. При потере Clock более чем на 500 мс срабатывает остановка и снятие нот. После обрыва нужны Start или Continue.
+- После перезагрузки выбран Internal. Thru включается вручную в External и сбрасывается при смене порта или потере синхронизации. Передача однократная без коррекции сетевого джиттера. Защита сравнивает ID и нормализованное имя. Петли через другие порты нужно исключить в DAW.
+- `tests/clock.test.ts` и `tests/browser/instrument.spec.ts` проверяют джиттер на 60/90/110/120/180 BPM, смену темпа, транспорт, Thru, баланс нот, обрыв и восстановление. Дополнительно в Chromium проверены вход без выхода и переключение с работающего Master на External с очисткой очереди и одним Stop.
+- README и [USB-MIDI](USB-MIDI.md#external) обновлены. В Chrome на Windows открылся системный вход Home-PC. При остановленном Bitwig за время наблюдения F8 не поступили. Ableton Live недоступен. Открытая проверка для обеих DAW — RTP → iPad → USB → Digitakt, фактическое получение, фаза относительно метронома, смена BPM, Stop, Continue и разрыв связи.
+- `npm run build:pages` → `dist/`, JS `index-COe_J_-U.js`. Локальный архив `test-results/release/webchordus-Pages-5A.5.zip` проверен по всем 43 файлам. Скриншот с имитацией портов в `test-results/external55.png`.
+- Node 24, `npm test` — 105/105. Полный `test:instrument` — 61 успешно, 16 платформенных пропусков, один сбой WebKit. Таймер имитации давал 24 мс вместо 20 мс (104,2 BPM). Исправлены только тестовые метки времени, теперь строгая проверка 120,0 BPM. Повтор `--grep "External Clock" --repeat-each=2` в Chromium и WebKit — 12/12. Точность физического Clock эти тесты не измеряют.
+
 ## Этап 5A.4 — Fullscreen и Network MIDI
 
 **Контрольная точка перед 5B.** База d46ce08. Локальная сборка dist/assets/index-CodZGoPA.js, test-results/release/webchordus-Pages-5A.4.zip, 43 файла сверены с dist. Без коммита, push и публикации. VST3 и его предыдущая история 5B не затрагивались.

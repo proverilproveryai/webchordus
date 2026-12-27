@@ -65,3 +65,66 @@ test('loss resets sync; ticks alone update the signal but do not restart transpo
   assert.equal(clock.snapshot(1200).status, 'lost');
   assert.equal(clock.snapshot(1200).bpm, null);
 });
+
+test('network jitter and timestamped bursts keep interpolated beats monotonic and locked', () => {
+  for (const bpm of [60, 90, 110, 120, 180]) {
+    const clock = new MidiClock();
+    const step = 2500 / bpm;
+    send(clock, 0, 0xfa);
+    let last = 0;
+    for (let i = 0; i < 960; ++i) {
+      const t = 10 + i * step + Math.sin(i * 2.75) * 4;
+      send(clock, t, 0xf8);
+      const s = clock.read(t + 4);
+      assert.ok(s.state === 'playing');
+      assert.ok(s.beat >= last);
+      if (i > 48) {
+        assert.ok(Math.abs(s.bpm - bpm) < 1);
+        assert.ok(Math.abs(s.beat * 24 - i - 4 / step) < .45);
+      }
+      last = s.beat;
+    }
+  }
+});
+
+test('Stop holds the next tick across long rests, Start resets and loss needs transport', () => {
+  const clock = new MidiClock();
+  send(clock, 0, 0xfa);
+  assert.notEqual(clock.read(1).state, 'playing');
+  ticks(clock, 5, 120, 12);
+  send(clock, 250, 0xfc);
+  assert.equal(clock.read(3000).state, 'stopped');
+  send(clock, 3100, 0xfb, 0xf8);
+  const resumed = clock.read(3100);
+  assert.ok(resumed.state === 'playing');
+  assert.equal(resumed.beat, .5);
+  send(clock, 3200, 0xfa, 0xf8);
+  const first = clock.read(3200);
+  assert.ok(first.state === 'playing');
+  assert.equal(first.beat, 0);
+  assert.ok(first.revision > resumed.revision);
+  assert.equal(clock.read(3701).state, 'lost');
+  send(clock, 3800, 0xf8);
+  assert.equal(clock.read(3800).state, 'stopped');
+});
+
+test('tempo ramps between plateaus without restarting the musical timeline', () => {
+  const clock = new MidiClock();
+  let time = 0;
+  send(clock, time, 0xfa);
+  let count = 0;
+  for (const bpm of [110, 180, 90, 120]) {
+    for (let n = 0; n < 48; n++) {
+      send(clock, time, 0xf8);
+      const s = clock.read(time);
+      assert.ok(s.state === 'playing');
+      assert.equal(s.revision, 1);
+      if (n === 47) {
+        assert.ok(Math.abs(s.bpm - bpm) < .5);
+        assert.ok(Math.abs(s.beat - count / 24) < .01);
+      }
+      time += 2500 / bpm;
+      count++;
+    }
+  }
+});

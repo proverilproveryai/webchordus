@@ -1,3 +1,4 @@
+import { setupWebSync } from './web-sync.ts';
 import { setupMidiMonitor } from './midi-monitor.ts';
 import { MidiMaster, type SyncFlags } from './midi-master.ts';
 import type { MidiOutput, MidiRoute, Part } from './midi.ts';
@@ -16,8 +17,8 @@ function load(): Partial<Saved> {
   catch { return {}; }
 }
 
-export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, silence: () => void,
-                                releasePads: () => void) {
+export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, silence: (keepArpsArmed?: boolean) => void,
+                                releasePads: () => void, wake: (now?: number) => void) {
   const saved = load();
   const flags = new Map<string, SyncFlags>();
   if (Array.isArray(saved.sync)) for (const pair of saved.sync) {
@@ -87,11 +88,12 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   let pendingRender = false;
   function renderTraffic() {
     pendingRender = false;
+    const current = follower.transport.read(performance.now());
     traffic.textContent = 'Сообщения без Clock · ' + messages + ' / Clock F8 · ' + clocks + ' / ' +
-      source.read(performance.now()).bpm + ' BPM · ' + last;
+      ('bpm' in current ? current.bpm : '—') + ' BPM · ' + last;
   }
   function sent(id: string, code: number, bytes?: number[]) {
-    if (code === 0xf8) ++clocks;
+    if (code === 0xf8) { ++clocks; follower.sentClock(); }
     else {
       ++messages;
       last = (connected.get(id)?.name || id) + ' · ' +
@@ -205,6 +207,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   }
 
   function stopExternal() {
+    if (follower.external) { follower.halt(); return; }
     if (source.read(performance.now()).state === 'playing') get('transport-toggle').click();
   }
   get('midi-panic').addEventListener('click', () => {
@@ -240,9 +243,10 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     const previous = active;
     const mustOpen = device && typeof device.open === 'function' &&
       device.connection !== 'open' && !(device === active && !device.connection);
+    if (previous !== device || mustOpen) follower.resetThru();
     opening = mustOpen ? device : undefined;
     active = mustOpen ? undefined : device;
-    if (previous && previous !== active && (flags.get(previous.id)?.transport || flags.get(previous.id)?.clock)) stopExternal();
+    if (!follower.external && previous && previous !== active && (flags.get(previous.id)?.transport || flags.get(previous.id)?.clock)) stopExternal();
     apply();
     if (previous && previous !== device) void closeOwned(previous);
     if (!device) {
@@ -291,7 +295,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   function apply() {
     const device = active;
     if (device && pending.has(device.id)) {
-      if (flags.get(device.id)?.transport) {
+      if (!follower.external && flags.get(device.id)?.transport) {
         try { send(device, [0xfc]); } catch { failed(device.id); }
       }
       reset(device, pending.get(device.id)!);
@@ -316,7 +320,8 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     title.textContent = routes.pads ? 'Padboard · MIDI ' + routes.pads.channel : 'Padboard · нет MIDI';
     midi.setRoutes(routes);
     const now = performance.now();
-    master.configure(device && typeof device.send === 'function' ? [device] : [], flags, now);
+    follower.outputChanged();
+    master.configure(!follower.external && device && typeof device.send === 'function' ? [device] : [], flags, now);
     pump(now);
     try { localStorage.setItem(storageKey, JSON.stringify({ routes: choices, sync: [...flags], output })); }
     catch { status.textContent = 'Настройки MIDI доступны до перезагрузки страницы.'; }
@@ -363,7 +368,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     for (const [id, previous] of connected) {
       if (next.get(id) === previous || id !== output) continue;
       remember(id);
-      if (flags.get(id)?.clock || flags.get(id)?.transport) stopExternal();
+      if (!follower.external && (flags.get(id)?.clock || flags.get(id)?.transport)) stopExternal();
       const remaining = { ...routes };
       for (const part of parts) if (routes[part]?.id === id) delete remaining[part];
       if (routes.pads?.id === id) releasePads();
@@ -383,6 +388,11 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     drawSync();
     selectOutput();
   }
+  const follower = setupWebSync(source, monitor, () => active, send, silence, wake, () => {
+    timing.hidden = follower.external;
+    apply();
+  });
   refresh([], false);
-  return { refresh, change, failed, stopExternal, hasOutputs: () => connected.size > 0 };
+  return { refresh, change, failed, stopExternal, hasOutputs: () => connected.size > 0 || follower.external,
+    transport: follower.transport, refreshInputs: follower.refreshInputs };
 }
