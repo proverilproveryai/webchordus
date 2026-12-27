@@ -1,22 +1,23 @@
 import type { SyncOutput } from './midi-master.ts';
 
 type Port = MIDIOutput & SyncOutput;
-export function setupMidiMonitor(parent: HTMLElement) {
-  const panel = document.createElement('details');
+function messageType(code?: number) {
+  if (code === undefined) return 'Clear';
+  const system: Record<number, string> = { 242: 'Song Position', 248: 'Clock', 250: 'Start', 251: 'Continue', 252: 'Stop' };
+  return system[code] ?? ['Note Off', 'Note On', 'Poly Pressure', 'Control Change', 'Program Change', 'Channel Pressure', 'Pitch Bend'][(code >> 4) - 8] ?? '0x' + code.toString(16);
+}
+export function setupMidiMonitor(parent: HTMLDetailsElement) {
+  const panel = document.createElement('section');
   panel.id = 'midi-monitor';
-  panel.open = true;
   panel.innerHTML = `
-    <summary>MIDI Monitor</summary>
-    <div>OK — вызов принят браузером. Приём проверяйте на другом устройстве.</div>
     <label><input type="checkbox"> Показывать Clock F8</label>
-    <textarea readonly aria-label="Журнал MIDI" rows="7" spellcheck="false"></textarea>
+    <textarea readonly aria-label="Журнал MIDI" rows="4" spellcheck="false"></textarea>
     <button type="button">Копировать лог</button>
-    <button type="button">Очистить лог</button>
     <div role="status"></div>`;
   parent.append(panel);
   const output = panel.querySelector('textarea')!;
   const clock = panel.querySelector('input')!;
-  const [copy, reset] = panel.querySelectorAll('button');
+  const copy = panel.querySelector('button')!;
   const status = panel.querySelector<HTMLElement>('[role=status]')!;
   const lines: string[] = [];
   let timer = 0;
@@ -30,12 +31,11 @@ export function setupMidiMonitor(parent: HTMLElement) {
   function log(message: string, time = performance.now()) {
     if (lines.length >= 300) lines.shift();
     lines.push(time.toFixed(2) + ' ms | ' + message);
-    if (!parent.hidden && panel.open && !timer) timer = window.setTimeout(render, 120);
+    if (!parent.hidden && parent.open && !timer) timer = window.setTimeout(render, 120);
   }
-  panel.ontoggle = render;
+  parent.ontoggle = render;
   new MutationObserver(render).observe(parent, { attributes: true, attributeFilter: ['hidden'] });
   output.onblur = render;
-  reset.onclick = () => { lines.length = 0; output.value = ''; status.textContent = ''; };
   copy.onclick = async () => {
     const text = lines.join('\n');
     try {
@@ -61,11 +61,8 @@ export function setupMidiMonitor(parent: HTMLElement) {
     // Only the scheduler may timestamp Clock. An immediate-only port must never queue F8.
     if (data && code !== 0xf8 && at === undefined && format.endsWith('-ts')) at = time;
     const record = (result: string) => {
-      const bytes = data ? Array.from(data, b => b.toString(16).padStart(2, '0')).join(' ').toUpperCase() : 'clear()';
       const channel = code !== undefined && code < 0xf0 ? 'Ch ' + ((code & 15) + 1) : 'System';
-      const format = !data ? '' : Array.isArray(data) ? 'Array' : 'Uint8Array';
-      log([source, (device.name || 'MIDI') + ' [' + typeof device.id + ' ' + port.id + ']',
-        (device.state ?? '?') + '/' + (device.connection ?? '?'), channel, bytes, format, 'ts=' + (at?.toFixed(2) ?? '—'), result].join(' | '), time);
+      log(['OUT', messageType(code), channel, device.name || port.id, source, result].filter(Boolean).join(' | '), time);
     };
     try {
       if (device.state === 'disconnected') throw Error('disconnected');
@@ -76,7 +73,7 @@ export function setupMidiMonitor(parent: HTMLElement) {
       record('ERROR ' + String(error));
       throw error;
     }
-    if (code !== 0xf8 || clock.checked) record('OK');
+    if (code !== 0xf8 || clock.checked) record('');
   }
 
   // DOM selects always contain strings. Keep the native receiver and its identity
@@ -103,10 +100,9 @@ export function setupMidiMonitor(parent: HTMLElement) {
     return (port.name || 'MIDI') + ' [' + typeof raw.get(port)?.id + ' ' + port.id + '] ' +
       (port.state ?? '?') + '/' + (port.connection ?? '?');
   }
-  function receive(port: MIDIInput, byte: number, at: number, payload: number[] = []) {
+  function receive(port: MIDIInput, byte: number, at: number) {
     if (byte === 0xf8 && !clock.checked) return;
-    log('IN | ' + (port.name || port.id) + ' [' + port.id + '] | System | ' +
-      [byte, ...payload].map(b => b.toString(16).padStart(2, '0')).join(' ').toUpperCase() + ' | received', at);
+    log(['IN', messageType(byte), byte < 0xf0 ? 'Ch ' + ((byte & 15) + 1) : 'System', port.name || port.id].join(' | '), at);
   }
   return { log, receive, normalize, transmit, describe, setFormat(value: string) { format = value; } };
 }

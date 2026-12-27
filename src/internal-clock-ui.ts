@@ -33,6 +33,7 @@ export function setupInternalTransport(transportChanged: (now: number, event: Tr
   });
 
   readout.addEventListener('pointerdown', event => {
+    if (readout.hasAttribute('data-external')) return;
     if (event.button !== 0 || drag) return;
     event.preventDefault();
     skipClick = false;
@@ -40,6 +41,7 @@ export function setupInternalTransport(transportChanged: (now: number, event: Tr
     readout.setPointerCapture(event.pointerId);
   });
   readout.addEventListener('pointermove', event => {
+    if (readout.hasAttribute('data-external')) return;
     if (!drag || drag.pointer !== event.pointerId) return;
     const distance = event.clientX - drag.x;
     if (Math.abs(distance) < pixelsPerStep && !drag.moved) return;
@@ -54,12 +56,14 @@ export function setupInternalTransport(transportChanged: (now: number, event: Tr
     });
   }
   readout.addEventListener('keydown', event => {
+    if (readout.hasAttribute('data-external')) return;
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     const bpm = transport.read(performance.now()).bpm;
     setTempo(bpm + (event.key === 'ArrowRight' ? 1 : -1));
   });
   readout.addEventListener('click', event => {
+    if (readout.hasAttribute('data-external')) return;
     if (skipClick && event.detail > 0) return;
     input.value = String(transport.read(performance.now()).bpm);
     editor.hidden = false;

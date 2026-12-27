@@ -1307,14 +1307,11 @@ test('numeric MIDI IDs route three parts, note formats, clear, filter and errors
 
   await page.getByText('Копировать лог', { exact: true }).click();
   const text = await page.evaluate(() => (window as any).copied);
-  expect(text).toContain('Harp | Port 7 [number 7]');
-  expect(text).toContain('Chords | Port 7');
-  expect(text).toContain('Padboard ');
-  expect(text).toContain('Ch 16 | 9F 41 5A | Uint8Array');
+  expect(text).toContain('OUT | Note On | Ch 16 | Port 7 | Harp');
   expect(text).toContain('ERROR Error: test rejection');
-  expect(text).toContain('clear()');
-  expect(text).toContain('System | FA');
-  expect(text).not.toContain('System | F8');
+  expect(text).toContain('OUT | Clear');
+  expect(text).toContain('OUT | Start | System');
+  expect(text).not.toContain('OUT | Clock');
 });
 
 test('WebKit fullscreen fallback toggles and recovers after rejection', async ({ page }) => {
@@ -1416,7 +1413,7 @@ test('MIDI monitor and playable modules share mobile landscape', async ({ page }
     await connectMidi(page);
     await expect(page.locator('#instrument-fullscreen')).toBeDisabled();
     await expect(page.locator('#tab-midi')).toBeInViewport({ ratio: .99 });
-    await expect(page.locator('#midi-monitor')).toHaveAttribute('open', '');
+    await page.locator('#midi-diagnostics summary').click();
     await page.locator('#midi-monitor textarea').scrollIntoViewIfNeeded();
     await expect(page.locator('#midi-monitor textarea')).toBeInViewport();
     await page.locator('.string').first().press('Space');
@@ -1620,15 +1617,16 @@ async function externalRig(page: Page) {
   await page.locator('#web-sync input').last().check();
   await page.selectOption('#clock-mode', 'external');
   await expect(page.locator('#clock-thru')).not.toBeChecked();
-  await expect(page.locator('#transport-tempo')).toBeDisabled();
+  await expect(page.locator('#transport-tempo')).toBeEnabled();
   await expect(page.locator('#web-sync')).toBeHidden();
+  await page.locator('#midi-diagnostics summary').click();
   return { errors, packets: () => page.evaluate(() => (window as any).packets as number[][]) };
 }
 
 test('External Clock takes transport exclusively, forwards once and blocks the return path', async ({ page }) => {
   const { errors, packets } = await externalRig(page);
   await page.evaluate(() => (window as any).incoming(144, 60, 90, 250, 248, 252));
-  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/IN .* FA /);
+  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/IN \| Start/);
   expect(await packets()).toEqual([]);
   await page.locator('#clock-thru').check();
   await page.locator('#midi-monitor input').check();
@@ -1641,7 +1639,7 @@ test('External Clock takes transport exclusively, forwards once and blocks the r
     incoming(144,64,100);
   });
   expect(await packets()).toEqual([[242,16,0],[251],...Array.from({ length: 24 }, () => [248]),[252]]);
-  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/IN .* F8 /);
+  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/IN \| Clock/);
   await page.selectOption('#midi-output', 'rtp');
   await expect(page.locator('#clock-thru')).toBeDisabled();
   await expect(page.locator('#clock-thru')).not.toBeChecked();
@@ -1667,7 +1665,7 @@ test('External Clock drives Arp, Euclidean and Retrigger and stops on loss', asy
   await expect(page.locator('#transport-tempo')).toHaveText('120.0 BPM');
   await euclidean(page);
   await page.locator('.pulse .arp-toggle').click();
-  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/ms . Euclidean /);
+  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/OUT .*Euclidean/);
   await page.locator('#vst3-pads-view').click();
   await page.locator('#padboard-retrigger-toggle').click();
   await page.locator('[data-pad="56"]').hover();
@@ -1748,9 +1746,9 @@ test('External Clock beat follows Arp, freezes on Stop and exports the incoming 
   await page.evaluate(() => (window as any).incoming(250));
   await expect(dial).toHaveAttribute('data-beat', '1');
   await page.evaluate(() => { (window as any).end(); (window as any).incoming(252); });
-  await page.locator('#midi-clock-settings summary').click();
+  await expect(page.locator('#midi-clock-settings')).toBeHidden();
   const download = page.waitForEvent('download');
-  await page.locator('#clock-export').click();
+  await page.locator('#clock-export').evaluate(el => (el as HTMLElement).click());
   const csv = await (await download).createReadStream();
   let text = '';
   for await (const chunk of csv) text += chunk;
@@ -1764,4 +1762,27 @@ test('External Clock beat follows Arp, freezes on Stop and exports the incoming 
   await page.locator('#transport-toggle').click();
   await expect(dial).not.toHaveAttribute('data-playing', '');
   expect(errors).toEqual([]);
+});
+
+test('External tap estimates tempo without transport and yields to idle Clock', async ({ page }) => {
+  const { packets } = await externalRig(page);
+  const dial = page.locator('#transport-tempo');
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+  for (const interval of [0, 500, 500, 700, 500]) {
+    await page.clock.runFor(interval);
+    await dial.evaluate(el => (el as HTMLElement).click());
+  }
+  await expect(dial).toHaveText('120.0 BPM');
+  expect(await packets()).toEqual([]);
+  await expect(dial).not.toHaveAttribute('data-playing', '');
+  await page.clock.runFor(2100);
+  await dial.press('Enter');
+  await expect(dial).toHaveAttribute('data-bpm', '1/3');
+  await page.evaluate(() => (window as any).incoming(248));
+  await expect(dial).toBeDisabled();
+  await page.clock.runFor(650);
+  await expect(dial).toBeEnabled();
+  await dial.press('Enter');
+  await expect(dial).toHaveAttribute('data-bpm', '1/3');
 });

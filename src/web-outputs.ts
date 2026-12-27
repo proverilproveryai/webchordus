@@ -64,7 +64,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     <path d="M12 2h4v5h-4z"/><circle cx="6" cy="14" r="1.7"/><circle cx="8.4" cy="19.6" r="1.7"/>
     <circle cx="14" cy="22" r="1.7"/><circle cx="19.6" cy="19.6" r="1.7"/><circle cx="22" cy="14" r="1.7"/>
   </svg>`;
-  get('instrument-fullscreen').before(din);
+  get('internal-transport').after(din);
   get('back-to-launcher').setAttribute('aria-label', 'Выйти из игры');
   get('midi-mode').remove();
   get('midi-panic').before(get('midi-enable'));
@@ -105,7 +105,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     }
   }
   diagnostics.addEventListener('toggle', renderTraffic);
-  const monitor = setupMidiMonitor(panel);
+  const monitor = setupMidiMonitor(diagnostics);
   function send(port: MIDIOutput, bytes: number[], origin = 'Reset') {
     monitor.transmit(port, bytes, origin);
     sent(port.id, bytes[0], bytes);

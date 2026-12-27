@@ -32,9 +32,6 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
   const status = get('clock-state');
   get('clock-lights').append(status);
   const details = get<HTMLDetailsElement>('midi-clock-settings');
-  details.querySelector('summary')!.textContent = 'Статистика Clock IN';
-  details.hidden = false;
-  get('clock-monitor').hidden = false;
   const toggle = get<HTMLButtonElement>('transport-toggle');
   const tempo = get<HTMLButtonElement>('transport-tempo');
   const incoming = get('clock-in');
@@ -57,6 +54,19 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
   const trace = setupClockLog(get('clock-monitor'));
   const transport: TransportSource = { read: now => external ? clock.read(now) : internal.read(now) };
 
+  const internalTitle = tempo.title + ' · Локальные доли 4/4';
+  const taps: number[] = [];
+  function clockActive(now: number) { return now - lastIn <= 500; }
+  tempo.addEventListener('click', () => {
+    const now = performance.now();
+    if (!external || clockActive(now)) return;
+    if (now - taps[taps.length - 1] > 2000) taps.length = 0;
+    if (now <= taps[taps.length - 1]) return;
+    taps.push(now);
+    if (taps.length > 6) taps.shift();
+    render(now);
+  });
+
   let frame = 0;
   function beat() {
     cancelAnimationFrame(frame);
@@ -77,12 +87,21 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
     thru.disabled = !source || !destination || !!loop || !!error;
     incoming.toggleAttribute('data-on', now - lastIn < 300);
     outgoing.toggleAttribute('data-on', now - lastOut < 300);
-    const bpm = s.bpm == null ? '—' : s.bpm.toFixed(1);
+    let bpm = s.bpm == null ? '—' : s.bpm.toFixed(1);
     const state = { waiting: 'Ожидание Clock', lost: 'Clock потерян', stopped: 'Stop', playing: 'Play' };
     status.textContent = error || (!source ? (selected ? 'Вход отключён' : 'Вход не выбран') :
       state[s.status] + ' · ' + bpm + ' BPM' + (external && loop ? ' · Thru заблокирован: тот же порт' : ''));
     if (external) {
-      if (tempo.textContent !== bpm + ' BPM') tempo.textContent = bpm + ' BPM';
+      tempo.disabled = clockActive(now);
+      tempo.title = tempo.disabled ? 'External MIDI Clock' : 'Tap Tempo';
+      if (taps.length >= 3) {
+        const intervals = taps.slice(1).map((t, i) => t - taps[i]).sort((a, b) => a - b);
+        const mid = Math.floor(intervals.length / 2);
+        const median = (intervals[mid] + intervals[Math.floor((intervals.length - 1) / 2)]) / 2;
+        bpm = (60000 / median).toFixed(1);
+      } else if (!tempo.disabled) bpm = taps.length ? String(taps.length) + '/3' : 'Tap';
+      const display = !tempo.disabled && taps.length < 3 ? 'Tap Tempo · ' + taps.length + '/3' : bpm + ' BPM';
+      if (tempo.textContent !== display) tempo.textContent = display;
       const text = s.status === 'playing' ? 'Play' : s.status === 'stopped' ? 'Stop' : 'Ext';
       if (toggle.textContent !== text) toggle.textContent = text;
     }
@@ -116,6 +135,7 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
   function halt() {
     resetThru();
     if (external) {
+      taps.length = 0;
       running = false;
       clock = new MidiClock();
       beat();
@@ -161,13 +181,18 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
     let pulse = false;
     for (let i = 0; i < event.data.length; i++) {
       const byte = event.data[i];
+      if (byte >= 0x80 && byte < 0xf0) monitor.receive(source, byte, at);
       // Song Position Pointer is sent before Continue by hosts such as Live.
       const position = byte === 0xf2 && event.data[i + 1] < 128 && event.data[i + 2] < 128;
       if (!position && ![0xf8, 0xfa, 0xfb, 0xfc].includes(byte)) continue;
       const payload = position ? [event.data[++i], event.data[++i]] : [];
       accepted = true;
-      monitor.receive(source, byte, at, payload);
-      if (byte === 0xf8) lastIn = now;
+      monitor.receive(source, byte, at);
+      if (byte === 0xf8) {
+        changed ||= external && !clockActive(now);
+        lastIn = now;
+        taps.length = 0;
+      }
       clock.receive([{ at, bytes: [byte, ...payload] }], now);
       trace(selected, external, byte, stamp, now, at, clock);
       if (!external) continue;
@@ -199,6 +224,7 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
     }
     const now = performance.now();
     trace(selected, external, next ? 'input' : 'disconnect', undefined, now, now, clock);
+    taps.length = 0;
     source = next;
     error = '';
     lastIn = -Infinity;
@@ -242,6 +268,9 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
     halt();
     clock = new MidiClock();
     external = mode.value === 'external';
+    taps.length = 0;
+    tempo.toggleAttribute('data-external', external);
+    tempo.title = internalTitle;
     app.dataset.clock = mode.value;
     toggle.disabled = tempo.disabled = external;
     get('transport-editor').hidden = true;
@@ -257,7 +286,7 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
     wake();
   };
   details.addEventListener('toggle', () => render(performance.now()));
-  tempo.title += ' · Локальные доли 4/4';
+  tempo.title = internalTitle;
   beat();
   refreshInputs([]);
   return {

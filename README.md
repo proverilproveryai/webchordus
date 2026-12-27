@@ -4,9 +4,7 @@
 
 Для нового чата используйте [мастер-промпт](docs/MASTER-PROMPT.md). Архитектура, сборка, сценарии проверки и открытые задачи описаны в [контексте проекта](docs/HANDOFF.md).
 
-Для Windows x64 и macOS Apple Silicon доступны [сборка webchordus VST3 и инструкция подключения внешнего устройства](docs/VST3-PLAN.md). [webchordus Probe](docs/VST3-PROBE.md) остаётся инструментом проверки маршрутизации и записи в Bitwig.
-
-В автономной версии и VST3 доступны аккорды, арфа, Arp, Euclidean и [Padboard](docs/padboard/plan.md). В браузере темп задаёт внутренний транспорт. В VST3 транспорт и аппаратные выходы настраиваются в DAW. Max for Live сохраняет два игровых окна и управление транспортом из Live.
+Основной продукт — автономное веб-приложение (PWA). Аккорды, арфа, Arp, Euclidean и Padboard работают с внутренним транспортом или внешним MIDI Clock. Для Ableton Live доступно устройство Max for Live, а Lab содержит отдельные игровые прототипы.
 
 ## Играть в браузере
 
@@ -66,6 +64,42 @@ Max публикует `webchordus.local` по mDNS через Wi-Fi или Ethe
 
 [USB, Network MIDI, проверка до запуска Bitwig и ограничения браузеров](docs/USB-MIDI.md) · [Чек-лист MacBook, iPad и iPhone](docs/USB-MIDI.md#ручная-приёмка)
 
+### Подготовить iPad или iPhone
+
+Подключите компьютер и мобильное устройство к одной локальной сети. На iPad/iPhone откройте автономный webchordus по HTTPS в Web MIDI Browser, нажмите **Открыть инструмент → MIDI DIN → Подключить MIDI** и разрешите доступ к MIDI и локальной сети, если появится запрос. В Safari и у сайта, установленного из Safari на экран «Домой», встроенный звук доступен, но для RTP и USB нужен браузер, предоставляющий системные MIDI-порты. Для приёма темпа от DAW браузер должен показывать и входы. [Web MIDI Browser](https://apps.apple.com/us/app/web-midi-browser/id953846217) · [Совместимость Web MIDI](https://caniuse.com/midi)
+
+### Создать сессию Network MIDI на macOS
+
+1. Откройте **Audio MIDI Setup → Window → Show MIDI Studio**. Нажмите **Configure Network Driver** на панели MIDI Studio, чтобы открыть настройки Network MIDI.
+2. Под **My Sessions** нажмите **+**. Если доступен выбор протокола, выберите **RTP**. Задайте **Local Name**, например «webchordus», и включите **Enabled**. По локальному имени вы найдёте порт в DAW.
+3. Выберите iPad или iPhone в **Sessions and Directories** (в прежних версиях — **Directory**), нажмите **Connect**. Устройство должно появиться в **Connected Peers** или **Participants**. Оставьте **Live routings** пустыми, если нотами и синхронизацией управляет DAW. [Руководство Apple](https://support.apple.com/guide/audio-midi-setup/ams1012/mac)
+
+### Создать сессию RTP-MIDI на Windows
+
+1. Скачайте и установите [rtpMIDI с сайта разработчика](https://www.tobias-erichsen.de/software/rtpmidi.html). Запустите панель **rtpMIDI**.
+2. Нажмите **+** под **My Sessions**, выберите новую сессию, задайте **Local name** и поставьте флажок рядом с её именем.
+3. В **Directory** выберите iPad или iPhone с открытым MIDI-браузером и нажмите **Connect**. Проверьте, что устройство появилось в **Participants**. Если список пуст, проверьте общую локальную сеть, разрешение на iOS и работу Bonjour на ПК. [Инструкция rtpMIDI](https://www.tobias-erichsen.de/software/rtpmidi/rtpmidi-tutorial.html)
+
+### Выбрать порты и источник темпа
+
+После подключения на любой из платформ нажмите **Обновить MIDI** в webchordus. Для игры в DAW выберите сетевую сессию в **MIDI Output** и включите **Out** у нужных партий. На планшете порт может называться **Network Session 1**, а на компьютере — локальным именем сессии. Для приёма темпа выберите сеть также в **MIDI Input**.
+
+1. **Bitwig Studio — приём нот.** В **Settings → Controllers** добавьте **Generic → MIDI Keyboard** и назначьте ему вход сессии. На инструментальной дорожке выберите этот контроллер, загрузите инструмент и включите запись или мониторинг. Сыграйте аккорд и проверьте индикатор входа.
+2. **Ableton Live — приём нот.** В настройках MIDI откройте **Link, Tempo & MIDI** (в некоторых версиях **Tempo & MIDI**). Включите **Track** у входа сессии. На MIDI-дорожке с инструментом выберите этот вход в **MIDI From**, для первой проверки оставьте **All Channels**, включите **Monitor → In**. [Маршрутизация Live](https://www.ableton.com/en/live-manual/12/routing-and-i-o/)
+
+Выберите одну строку по тому, где будете нажимать Start. Настройки одинаковы на macOS и Windows.
+
+| Кто задаёт темп | webchordus | Bitwig Studio · Settings → Synchronization | Ableton Live · настройки MIDI |
+|---|---|---|---|
+| DAW → webchordus | **External · Slave**, сетевой **MIDI Input**. Запустите DAW и проверьте Clock IN, BPM и движение индикатора долей. | **Transport Sync (IN) → Off**. В **MIDI Sync (OUT)** включите Clock и Start/Stop для выхода сессии. | Включите **Sync** у выхода сессии, выключите **Sync** у входа и **EXT**. |
+| webchordus → DAW | **Internal · Master**, сетевой **MIDI Output**. Включите **Send Clock** и **Send Transport**, нажмите **Start**, затем **Stop**. | В **Transport Sync (IN)** выберите **MIDI Clock** и вход сессии. Выключите отправку Clock обратно в сеть. | Включите **Sync** у входа сессии и **EXT** в панели транспорта. Выключите **Sync** у выхода. |
+
+Настройки приёма нот и синхронизации независимы. Например, Live может принимать аккорды через **Track** и одновременно посылать темп через **Sync** на выходе. [Руководство Bitwig Studio](https://downloads.bitwig.com/documentation/Bitwig%20Studio%20User%20Guide%20English.pdf#page=31) · [Синхронизация Ableton Live](https://help.ableton.com/hc/en-us/articles/209071149-Synchronizing-Live-via-MIDI)
+
+**Clock Thru и Digitakt.** Для цепочки **DAW → RTP → iPad → USB → Digitakt** задайте в webchordus **External**, вход сетевой сессии и отдельный USB-выход Digitakt. На Digitakt включите **Clock Receive** и **Transport Receive**, выключите **Clock Send**. Включите **Clock Thru** до старта DAW. Оставьте один путь Clock до Digitakt. Исключите прямую отправку второй копии из DAW и обратный маршрут через сетевую сессию, включая переименованные и виртуальные порты. Для обычной игры в DAW оставьте Thru выключенным.
+
+**Прямой USB без сети.** Подключите Digitakt кабелем передачи данных, выберите его в **MIDI Output** и включите **Out** у партии. Для управления темпом и транспортом Digitakt из webchordus используйте **Internal**, **Send Clock** и **Send Transport**. [Пошаговая проверка USB с Digitakt](docs/USB-MIDI.md#проверка-с-digitakt)
+
 ## Встроенный звук
 
 Каждый тембр на A и B хранит свой набор ADSR. У A заводская огибающая рассчитана на протяжные аккорды, у B — на быстрый спад и короткое отпускание. Если оба окна направлены на один канал, они используют один тембр, ADSR и эффекты. Двойной тап возвращает заводское значение ручки.
@@ -117,3 +151,7 @@ Max публикует `webchordus.local` по mDNS через Wi-Fi или Ethe
 В **Эффекты → Filter** отдельно настройте тип, срез и резонанс для канала A или B. Рядом с графиком фильтра находится **LFO среза**. Под графиком LFO доступны форма волны, деление и глубина. Синие кнопки **A/B** выбирают канал для редактирования в «Синтезаторах» и «Эффектах».
 
 `npm run test:instrument` проверяет основную сборку после `npm run build:pages`. Для проверки с iPhone или iPad установите свежий `dist-max/webchordus Wi-Fi.amxd` и откройте адрес из Max на устройстве в той же сети.
+
+## Архив проекта
+
+VST3 — завершённый эксперимент. Исходники и материалы сохранены в репозитории. [История VST3](docs/VST3-PLAN.md)
