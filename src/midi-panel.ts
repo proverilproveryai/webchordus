@@ -58,7 +58,7 @@ export function setupMidiPanel(
     status.textContent = 'Связь с MIDI-выходом прервана.';
   });
 
-  if (pages) web = setupWebOutputs(midi, transport, silence, releasePads, transportChanged);
+  if (pages) web = setupWebOutputs(midi, transport, silence, releasePads);
 
   function renderClock(): void {
     const sample = clock.snapshot(performance.now());

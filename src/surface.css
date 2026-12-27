@@ -1575,15 +1575,58 @@ button.primary:enabled, #live-pair:enabled {
   font-weight: 650;
 }
 
-#web-outputs { display: grid; width: 100%; gap: 8px; min-width: 0; }
-#web-outputs header, #web-sync fieldset { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+[data-midi-open] .editor-pane { display: none; }
+#web-outputs {
+  grid-area: editor; display: grid; align-content: start; gap: 6px;
+  min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  grid-template-columns: minmax(0, 1fr); padding: 8px; border-inline-start: var(--line);
+  font-size: .82rem; touch-action: pan-y;
+}
+#web-outputs h3 { margin: 0 auto 0 0; }
+#web-outputs > label { white-space: nowrap; }
+#web-sync { display: flex; flex-wrap: wrap; gap: 8px; }
+[data-production][data-playing] .instrument[data-web-pads][data-midi-open][data-padboard]:not([data-awaiting-vst3]) {
+  grid-template: 'mast mast' auto 'padboard editor' minmax(0, 1fr) / minmax(0, 1fr) clamp(255px, 36%, 420px);
+}
+[data-midi-open] #padboard { overflow: auto; }
+[data-midi-open] #padboard .padboard-body { min-height: 230px; }
+[data-web-pads][data-midi-open] #padboard[data-mode="drum"] .padboard-body {
+  grid-template-columns: 26px minmax(0, 1fr) clamp(220px, 37%, 270px);
+  gap: 5px;
+}
+@media (max-width: 799px) {
+  [data-web-pads][data-midi-open] #padboard[data-mode="drum"] .padboard-body {
+    grid-template-columns: 26px minmax(0, 1fr);
+    grid-template-rows: 245px auto;
+  }
+  [data-midi-open] .padboard-retrigger { grid-column: 1 / -1; }
+}
+@media (max-height: 410px) {
+  [data-web-pads] #upper-window .key { min-height: 0; }
+  [data-web-pads] #upper-window .matrix { grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 3px; }
+}
+[data-midi-open] .padboard-header { justify-content: flex-start; }
+@media (max-width: 1040px) {
+  [data-web-pads] .screen-actions :is(#instrument-fullscreen, #back-to-launcher) {
+    width: 38px; font-size: 0; padding: 0;
+  }
+  [data-web-pads] #instrument-fullscreen::before { content: '⛶'; font-size: 1.35rem; }
+  [data-web-pads] #instrument-fullscreen[aria-pressed=true]::before { content: '↙'; }
+  [data-web-pads] #back-to-launcher::before { content: '×'; font-size: 1.45rem; }
+}
+@media (max-width: 700px) {
+  [data-production] [data-web-pads] .masthead { grid-template-columns: minmax(0, 1fr) auto; }
+  [data-production] [data-web-pads] .masthead .scale-controls { grid-row: 2; grid-column: 1; }
+  [data-production] [data-web-pads] .masthead .performance-controls { grid-row: 2; grid-column: 2; }
+}
+#web-outputs header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 #web-outputs h3 { margin-right: auto; }
 #web-outputs fieldset { min-width: 0; padding: 5px; border: var(--line); margin: 0 0 5px; }
 #web-outputs legend { font-weight: 650; max-width: 100%; overflow-wrap: anywhere; }
 #web-outputs label { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 40px; }
 #web-outputs .web-part {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1.35fr) 60px;
+  grid-template-columns: minmax(0, 1fr) 40px 60px;
   align-items: center;
   gap: 4px;
   font-size: .82rem;
@@ -1611,13 +1654,8 @@ button.primary:enabled, #live-pair:enabled {
 #midi-diagnostics { overflow-wrap: anywhere; font-size: .8rem; line-height: 1.5; }
 #midi-diagnostics summary { cursor: pointer; color: var(--blue); padding-block: 8px; }
 
-#midi-probe { display: grid; gap: 6px; margin-block: 8px; }
-#midi-probe select { max-width: 100%; min-height: 40px; }
-#midi-probe .probe-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-#midi-probe button { min-height: 42px; }
-
 #midi-monitor summary { color: var(--blue); cursor: pointer; padding-block: 10px; }
-#midi-monitor textarea { width: 100%; resize: vertical; font: 12px/1.5 monospace; white-space: pre; overflow: auto; user-select: text; -webkit-user-select: text; }
+#midi-monitor textarea { width: 100%; resize: vertical; font: 12px/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; user-select: text; -webkit-user-select: text; }
 #midi-monitor button { margin: 4px 4px 0 0; }
 
 #fullscreen-notice {

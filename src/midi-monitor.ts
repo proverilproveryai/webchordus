@@ -4,6 +4,7 @@ type Port = MIDIOutput & SyncOutput;
 export function setupMidiMonitor(parent: HTMLElement) {
   const panel = document.createElement('details');
   panel.id = 'midi-monitor';
+  panel.open = true;
   panel.innerHTML = `
     <summary>MIDI Monitor</summary>
     <label><input type="checkbox"> Показывать Clock F8</label>
@@ -21,16 +22,17 @@ export function setupMidiMonitor(parent: HTMLElement) {
   function render() {
     window.clearTimeout(timer);
     timer = 0;
-    if (document.activeElement === output) return;
+    if (parent.hidden || document.activeElement === output) return;
     output.value = lines.join('\n');
     output.scrollTop = output.scrollHeight;
   }
   function log(message: string, time = performance.now()) {
     if (lines.length >= 300) lines.shift();
     lines.push(time.toFixed(2) + ' ms | ' + message);
-    if (panel.open && !timer) timer = window.setTimeout(render, 120);
+    if (!parent.hidden && panel.open && !timer) timer = window.setTimeout(render, 120);
   }
   panel.ontoggle = render;
+  new MutationObserver(render).observe(parent, { attributes: true, attributeFilter: ['hidden'] });
   output.onblur = render;
   reset.onclick = () => { lines.length = 0; output.value = ''; status.textContent = ''; };
   copy.onclick = async () => {
@@ -69,7 +71,7 @@ export function setupMidiMonitor(parent: HTMLElement) {
       record('ERROR ' + String(error));
       throw error;
     }
-    if (code !== 0xf8 || clock.checked || source === 'Test') record('OK');
+    if (code !== 0xf8 || clock.checked) record('OK');
   }
 
   // DOM selects always contain strings. Keep the native receiver and its identity

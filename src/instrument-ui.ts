@@ -221,8 +221,20 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   const tabs = visibleSections.map(section => element<HTMLButtonElement>('tab-' + section));
   const panels = visibleSections.map(section => element('panel-' + section));
   let selected = 0;
+  const midiPanel = webPads ? element('web-outputs') : undefined;
+  const midiTab = webPads ? element('tab-midi') : undefined;
+  function showMidi(open: boolean) {
+    if (!midiPanel || !midiTab) return;
+    midiPanel.hidden = !open;
+    midiTab.setAttribute('aria-pressed', String(open));
+    application.toggleAttribute('data-midi-open', open);
+    tabs[selected].setAttribute('aria-selected', String(!open));
+    if (open) releaseEffectHolds();
+  }
+  midiTab?.addEventListener('click', () => showMidi(!!midiPanel?.hidden));
 
   function openSection(index: number, focus = false): void {
+    showMidi(false);
     if (!channel && selected === 0 && index !== 0) {
       upper.releaseInputs();
       resetBends[0]();

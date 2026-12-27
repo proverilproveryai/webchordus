@@ -190,7 +190,14 @@ function screenApi() {
 function syncFullscreen(): void {
   if (!fullscreen) return;
   const active = Boolean(activeScreen());
-  fullscreen.hidden = embedded || standalone || (!active && !screenApi());
+  const unavailable = !screenApi();
+  fullscreen.hidden = embedded || standalone || (!pages && !active && unavailable);
+  fullscreen.disabled = pages && unavailable;
+  fullscreen.title = fullscreen.disabled ? 'Браузер не предоставляет или запрещает Fullscreen API' : '';
+  fullscreen.setAttribute('aria-label', fullscreen.title || (active ? 'Свернуть' : 'На весь экран'));
+  const info = document.getElementById('fullscreen-info');
+  if (info) info.textContent = standalone ? 'Полный экран · PWA' : fullscreen.title ||
+    (active ? 'Полный экран включён' : 'Полный экран доступен');
   fullscreen.textContent = active ? 'Свернуть' : 'На весь экран';
   fullscreen.setAttribute('aria-pressed', String(active));
 }

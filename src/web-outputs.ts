@@ -1,32 +1,36 @@
 import { setupMidiMonitor } from './midi-monitor.ts';
-import { MidiMaster, type SyncFlags, type SyncOutput } from './midi-master.ts';
+import { MidiMaster, type SyncFlags } from './midi-master.ts';
 import type { MidiOutput, MidiRoute, Part } from './midi.ts';
 import type { InternalTransport } from './transport.ts';
 import type { TransportEvent } from './internal-clock-ui.ts';
-import { setupMidiRouting } from './midi-routing.ts';
 
 const parts = ['pads', 'upper', 'lower'] as const;
 const titles = ['Padboard', 'Chords', 'Harp / Arp / Euclidean'];
-const storageKey = 'webchordus.outputs.v1';
+const storageKey = 'webchordus.outputs.v2';
 type Choice = { id?: string; enabled: boolean; channel: number };
-type Saved = { routes: Record<Part, Choice>; sync: [string, SyncFlags][]; shared: boolean };
+type Saved = { routes: Record<Part, Choice>; sync: [string, SyncFlags][]; output?: string; shared?: boolean };
 const get = (id: string) => document.getElementById(id)!;
 
 function load(): Partial<Saved> {
-  try { return JSON.parse(localStorage.getItem(storageKey) ?? '{}') ?? {}; }
+  try { return JSON.parse(localStorage.getItem(storageKey) ?? localStorage.getItem('webchordus.outputs.v1') ?? '{}') ?? {}; }
   catch { return {}; }
 }
 
 export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, silence: () => void,
-                                releasePads: () => void, transportChanged: (now: number) => void) {
+                                releasePads: () => void) {
   const saved = load();
   const flags = new Map<string, SyncFlags>();
   if (Array.isArray(saved.sync)) for (const pair of saved.sync) {
-    if (Array.isArray(pair) && typeof pair[0] === 'string') {
-      flags.set(pair[0], { clock: pair[1]?.clock === true, transport: pair[1]?.transport === true });
+    if (Array.isArray(pair) && (typeof pair[0] === 'string' || typeof pair[0] === 'number')) {
+      flags.set(String(pair[0]), { clock: pair[1]?.clock === true, transport: pair[1]?.transport === true });
     }
   }
-  let shared = saved.shared === true;
+  // Shared v1 followed Chords even when the other saved assignments differed.
+  const legacy = saved.routes;
+  const previous = saved.shared ? legacy?.upper?.id : [legacy?.upper, legacy?.pads, legacy?.lower]
+    .find(row => row?.id != null && row.id !== '')?.id;
+  let output = saved.output ?? previous;
+  if (output != null) output = String(output);
   let connected = new Map<string, MIDIOutput>();
   const pending = new Map<string, Set<number>>();
   let routes: Partial<Record<Part, MidiRoute>> = {};
@@ -36,16 +40,39 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   const panel = document.createElement('section');
   panel.id = 'web-outputs';
 
-  panel.innerHTML = '<header><h3>MIDI Out</h3><button id="transport-continue" disabled>Continue</button>' +
-    '<button id="midi-panic">Panic</button></header><div id="web-parts"></div><h3>MIDI Sync Out</h3><div id="web-sync"></div>';
-  get('panel-routing').querySelector('.routing-header')!.after(panel);
+  panel.hidden = true;
+  panel.setAttribute('aria-label', 'MIDI');
+  panel.innerHTML = `
+    <header><h3>MIDI</h3><button id="midi-panic">Panic</button></header>
+    <label>MIDI Output <select id="midi-output"></select></label>
+    <div id="web-parts"></div><div id="web-sync"></div>`;
+  const application = get('panel-routing').closest<HTMLElement>('.instrument')!;
+  application.append(panel);
+  const din = document.createElement('button');
+  din.id = 'tab-midi';
+  din.className = 'vst3-icon-button';
+  din.title = 'MIDI';
+  din.setAttribute('aria-label', 'MIDI');
+  din.setAttribute('aria-controls', panel.id);
+  din.setAttribute('aria-pressed', 'false');
+  din.innerHTML = `<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" fill="currentColor">
+    <circle cx="14" cy="14" r="12" stroke="currentColor" stroke-width="2" fill="none"/>
+    <path d="M12 2h4v5h-4z"/><circle cx="6" cy="14" r="1.7"/><circle cx="8.4" cy="19.6" r="1.7"/>
+    <circle cx="14" cy="22" r="1.7"/><circle cx="19.6" cy="19.6" r="1.7"/><circle cx="22" cy="14" r="1.7"/>
+  </svg>`;
+  get('instrument-fullscreen').before(din);
+  get('back-to-launcher').setAttribute('aria-label', 'Выйти из игры');
+  get('midi-mode').remove();
+  get('midi-panic').before(get('midi-enable'));
+  const port = get('midi-output') as HTMLSelectElement;
+  port.onchange = () => { output = port.value; drawSync(); apply(); };
   const diagnostics = document.createElement('details');
   diagnostics.id = 'midi-diagnostics';
   diagnostics.innerHTML = '<summary>Диагностика MIDI</summary><div></div><div></div><div></div>';
-  panel.prepend(status);
-  get('web-parts').after(diagnostics);
+  panel.querySelector('header')!.after(status);
+  panel.append(diagnostics, get('midi-clock-settings'));
   get('web-parts').innerHTML = '<div class="web-part" aria-hidden="true"><span>Партия</span>' +
-    '<span>Out</span><span>Выход</span><span>Канал</span></div>';
+    '<span>Out</span><span>Канал</span></div>';
   const [capability, list, traffic] = diagnostics.querySelectorAll('div');
   const available = typeof navigator.requestMIDIAccess === 'function';
   capability.textContent = 'Web MIDI · ' + (available ? 'есть' : 'нет') + ' / Secure Context · ' +
@@ -54,7 +81,6 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   let pendingRender = false;
   function renderTraffic() {
     pendingRender = false;
-    showMode();
     traffic.textContent = 'Сообщения без Clock · ' + messages + ' / Clock F8 · ' + clocks + ' / ' +
       source.read(performance.now()).bpm + ' BPM · ' + last;
   }
@@ -65,7 +91,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
       last = (connected.get(id)?.name || id) + ' · ' +
         (bytes ?? [code]).map(b => b.toString(16).padStart(2, '0')).join(' ').toUpperCase();
     }
-    if (diagnostics.open && !pendingRender) {
+    if (!panel.hidden && diagnostics.open && !pendingRender) {
       pendingRender = true;
       window.setTimeout(renderTraffic, 150);
     }
@@ -78,18 +104,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     sent(port.id, bytes[0], bytes);
   }
   const sync = get('web-sync');
-  const syncHeading = sync.previousElementSibling as HTMLElement;
   let authorized = false;
-  const resume = get('transport-continue') as HTMLButtonElement;
-  // The transport UI is mounted before this panel.
-  resume.addEventListener('click', () => {
-    const now = performance.now();
-    if (source.read(now).state === 'playing') return;
-    source.resume(now);
-    get('transport-toggle').textContent = 'Stop';
-    change('continue', now);
-    transportChanged(now);
-  });
 
   const controls = parts.map((part, index) => {
     const name = part === 'pads' ? 'padboard' : part;
@@ -99,23 +114,18 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     field.hidden = false;
     field.setAttribute('aria-label', titles[index]);
     field.innerHTML = '<strong>' + titles[index] + '</strong><label><input type="checkbox" id="' + name +
-      '-out" aria-label="MIDI Out ' + titles[index] + '"></label><select aria-label="Выход ' + titles[index] +
-      '" id="' + name + '-port"></select><select aria-label="Канал ' + titles[index] + '" id="' + name + '-channel"></select>';
+      '-out" aria-label="MIDI Out ' + titles[index] + '"></label><select aria-label="Канал ' +
+      titles[index] + '" id="' + name + '-channel"></select>';
     get('web-parts').append(field);
     const enabled = get(name + '-out') as HTMLInputElement;
-    const port = get(name + '-port') as HTMLSelectElement;
     const channel = get(name + '-channel') as HTMLSelectElement;
     for (let i = 1; i <= 16; ++i) channel.add(new Option(String(i), String(i)));
     const choice = saved.routes?.[part];
     channel.value = String(choice && Number.isInteger(choice.channel) && choice.channel >= 1 && choice.channel <= 16
       ? choice.channel : index + 1);
     enabled.checked = choice?.enabled !== false;
-    const row = { part, port, channel, enabled, id: typeof choice?.id === 'string' ? choice.id : undefined };
-    field.addEventListener('change', event => {
-      if (event.target === port) row.id = port.value;
-      apply();
-    });
-    return row;
+    field.addEventListener('change', apply);
+    return { part, channel, enabled };
   });
 
   function failed(id: string) {
@@ -126,124 +136,36 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   }
 
   const master = new MidiMaster(source, failed, sent);
-  const probe = document.createElement('div');
-  probe.id = 'midi-probe';
-  probe.innerHTML = `
-    <label>Тестовый маршрут <select aria-label="Тестовый маршрут"></select></label>
-    <label>Формат нот и Bend <select id="note-format">
-      <option value="array">Array</option><option value="array-ts">Array + timestamp</option>
-      <option value="u8">Uint8Array</option><option value="u8-ts">Uint8Array + timestamp</option>
-    </select></label>
-    <label>Канал тестовых нот <select id="test-channel"><option value="">Как в партии</option></select></label>
-    <div class="probe-mode"></div>
-    <label><input type="checkbox"> Clock с timestamps на этом порту</label>
-    <div class="probe-actions">
-      <button data-test="direct">Прямая нота 60 · 100</button><button data-test="note">Нота · 48</button><button data-test="poly">3 ноты · 96</button>
-      <button data-test="bend">Pitch Bend</button>
-      <button data-test="timestamp">F8 +500 мс</button><button data-test="clear">F8 + clear()</button>
-    </div>
-    <div role="status"></div>
-    <div>Проверяйте на приёмнике. Для 24 PPQN включите Send Clock и Send Transport ниже.
-    Нажмите Start → Stop → Continue → Stop. За 10 с при 120 BPM ожидается 480 F8.
-    Счётчик отправки не измеряет точность.</div>`;
-  diagnostics.append(probe);
-  const selector = probe.querySelector('select')!;
-  const encoding = probe.querySelector<HTMLSelectElement>('#note-format')!;
-  const testChannel = probe.querySelector<HTMLSelectElement>('#test-channel')!;
-  for (let ch = 1; ch <= 16; ch++) testChannel.add(new Option(String(ch), String(ch)));
-  const report = probe.querySelector<HTMLElement>('[role=status]')!;
-  const mode = probe.querySelector<HTMLElement>('.probe-mode')!;
-  const queue = probe.querySelector('input')!;
+  const encoding = document.createElement('select');
+  encoding.id = 'note-format';
+  for (const [label, value] of [['Array','array'], ['Array + timestamp','array-ts'],
+    ['Uint8Array','u8'], ['Uint8Array + timestamp','u8-ts']]) encoding.add(new Option(label, value));
+  const label = document.createElement('label');
+  label.append('Формат нот и Bend', encoding);
+  const screenInfo = document.createElement('div');
+  screenInfo.id = 'fullscreen-info';
+  const queue = document.createElement('input');
+  queue.type = 'checkbox';
+  const timing = document.createElement('label');
+  timing.append(queue, ' Clock с timestamps');
+  diagnostics.append(screenInfo, label, timing);
+  function updateTiming() {
+    const device = connected.get(output ?? '');
+    queue.checked = !!device && master.scheduled(device);
+    queue.disabled = !device || !master.canSchedule(device) || source.read(performance.now()).state === 'playing';
+  }
   queue.onchange = () => {
-    const selected = target();
-    if (selected && source.read(performance.now()).state !== 'playing') master.useQueue(selected.port, queue.checked);
-    showMode();
+    const device = connected.get(output ?? '');
+    if (device && source.read(performance.now()).state !== 'playing') master.useQueue(device, queue.checked);
+    updateTiming();
   };
-  const tests = probe.querySelectorAll<HTMLButtonElement>('button');
-  controls.forEach((row, i) => selector.add(new Option(titles[i], row.part)));
-  let finish: (() => void) | undefined;
-
-  function target() {
-    const row = controls[selector.selectedIndex];
-    const port = connected.get(row.port.value);
-    return port && typeof port.send === 'function' ?
-      { port: port as MIDIOutput & SyncOutput, c: Number(testChannel.value || row.channel.value) - 1 } : undefined;
-  }
-
-  function showMode() {
-    const selected = target();
-    queue.checked = !!selected && master.scheduled(selected.port);
-    queue.disabled = !selected || !master.canSchedule(selected.port) || source.read(performance.now()).state === 'playing';
-    mode.textContent = selected ? (selected.port.name || selected.port.id) + ' · Ch ' + (selected.c + 1) +
-      (master.scheduled(selected.port) ? ' · clear() есть · timestamps требуют проверки'
-        : ' · Clock без очереди · ' + (typeof selected.port.clear === 'function' ? 'планирование отключено' : 'нет clear()'))
-      : 'Выберите доступный выход партии. Прямой тест обходит Out.';
-    for (const button of tests) button.disabled = !selected || source.read(performance.now()).state === 'playing' ||
-      (['timestamp', 'clear'].includes(button.dataset.test!) && !master.scheduled(selected.port));
-  }
+  diagnostics.addEventListener('toggle', updateTiming);
   let noteFormat = encoding.value;
   encoding.onchange = () => {
-    finish?.();
     silence();
     noteFormat = encoding.value;
-    monitor.log('Note format ' + noteFormat);
     apply();
   };
-  selector.onchange = testChannel.onchange = () => { finish?.(); report.textContent = ''; showMode(); };
-  for (const button of tests) button.onclick = () => {
-    finish?.();
-    const selected = target();
-    if (!selected) return;
-    if (source.read(performance.now()).state === 'playing') {
-      report.textContent = 'Для теста остановите транспорт.';
-      return;
-    }
-    const { port, c } = selected;
-    const test = button.dataset.test;
-    silence();
-    if (test === 'timestamp' || test === 'clear') {
-      try {
-        monitor.transmit(port, [0xf8], 'Test', performance.now() + 500);
-        sent(port.id, 0xf8);
-        if (test === 'clear') monitor.transmit(port, null, 'Test');
-        report.textContent = test === 'clear' ? 'Вызван clear(). Проверьте отсутствие F8 на входе.'
-          : 'Вызов принят. Проверьте задержку F8 на входе через 500 мс.';
-      } catch {
-        master.fallback(port);
-        report.textContent = 'Ошибка timestamps или clear(). Clock без очереди.';
-        showMode();
-      }
-      return;
-    }
-    const notes = test === 'poly' ? [60, 64, 67] : [60];
-    const velocity = test === 'direct' ? 100 : test === 'note' ? 48 : 96;
-    const format = origin === 'Reset' ? 'array' : encoding.value;
-    const direct = (bytes: number[]) => send(port, bytes, 'Test', format);
-    const release = () => {
-      window.clearTimeout(timeout);
-      finish = undefined;
-      const off = notes.map(n => [0x80 + c, n, 0]);
-      if (test === 'bend') off.push([0xe0 + c, 0, 64]);
-      for (const packet of off) {
-        try { direct(packet); }
-        catch { report.textContent = 'Ошибка отпускания. Нажмите Panic.'; failed(port.id); }
-      }
-    };
-    const timeout = window.setTimeout(release, 450);
-    finish = release;
-    try {
-      for (const n of notes) direct([0x90 + c, n, velocity]);
-      if (test === 'bend') direct([0xe0 + c, 0, 96]);
-      report.textContent = 'Вызов принят. Проверьте звучание и отпускание на устройстве.';
-    } catch {
-      release();
-      report.textContent = 'Ошибка отправки ' + button.textContent;
-    }
-  };
-  window.addEventListener('blur', () => finish?.());
-  window.addEventListener('pagehide', () => finish?.());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) finish?.(); });
-  diagnostics.addEventListener('toggle', () => { if (!diagnostics.open) finish?.(); });
   let timer: number | undefined;
   function pump(now = performance.now()) {
     window.clearTimeout(timer);
@@ -253,10 +175,9 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   }
 
   function change(event: TransportEvent, now: number) {
-    finish?.();
     master.change(event, now);
+    updateTiming();
     if (diagnostics.open) renderTraffic();
-    resume.disabled = source.read(now).state !== 'stopped' || !source.read(now).beat;
     pump(now);
   }
 
@@ -283,12 +204,12 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     if (source.read(performance.now()).state === 'playing') get('transport-toggle').click();
   }
   get('midi-panic').addEventListener('click', () => {
-    finish?.();
     stopExternal();
     silence();
-    for (const [id, port] of connected) {
-      remember(id);
-      reset(port, pending.get(id)!);
+    const device = connected.get(output ?? '');
+    if (device) {
+      remember(device.id);
+      reset(device, pending.get(device.id)!);
     }
   });
 
@@ -302,17 +223,19 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   }
 
   function apply() {
-    finish?.();
+    const device = connected.get(output ?? '');
+    if (device && pending.has(device.id)) {
+      if (flags.get(device.id)?.transport) {
+        try { send(device, [0xfc]); } catch { failed(device.id); }
+      }
+      reset(device, pending.get(device.id)!);
+    }
     const next: typeof routes = {};
     const choices = {} as Record<Part, Choice>;
     for (const row of controls) {
-      const { part, enabled, port, channel } = row;
-      const linked = shared && part !== 'upper';
-      port.disabled = linked || !connected.size;
-      const id = linked ? controls[1].id : row.id;
-      port.value = id ?? '';
-      const device = connected.get(id ?? '');
-      choices[part] = { id: row.id, enabled: enabled.checked, channel: Number(channel.value) };
+      const { part, enabled, channel } = row;
+      const id = output;
+      choices[part] = { enabled: enabled.checked, channel: Number(channel.value) };
       const valid = device && typeof device.send === 'function';
       monitor.log('Route ' + titles[parts.indexOf(part)] + ' | ' + (device?.name || id || '—') +
         ' [' + (id || '—') + '] | Ch ' + channel.value + ' | ' + (!enabled.checked ? 'Out off' : valid ? 'OK' : 'no output'));
@@ -324,19 +247,31 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     }
     if (routes.pads?.id !== next.pads?.id || routes.pads?.channel !== next.pads?.channel) releasePads();
     routes = next;
-    showMode();
     title.textContent = routes.pads ? 'Padboard · MIDI ' + routes.pads.channel : 'Padboard · нет MIDI';
     midi.setRoutes(routes);
     const now = performance.now();
-    master.configure([...connected.values()].filter(p => typeof p.send === 'function'), flags, now);
+    master.configure([...connected.values()].filter(p => p.id === output && typeof p.send === 'function'), flags, now);
     pump(now);
-    try { localStorage.setItem(storageKey, JSON.stringify({ routes: choices, sync: [...flags], shared })); }
+    try { localStorage.setItem(storageKey, JSON.stringify({ routes: choices, sync: [...flags], output })); }
     catch { status.textContent = 'Настройки MIDI доступны до перезагрузки страницы.'; }
   }
 
-  setupMidiRouting(value => { shared = value; apply(); });
-  for (const b of get('midi-routing').querySelectorAll<HTMLButtonElement>('button')) {
-    b.setAttribute('aria-pressed', String(shared === (b.dataset.value === 'shared')));
+  function drawSync() {
+    sync.replaceChildren();
+    updateTiming();
+    const device = connected.get(output ?? '');
+    if (!device || typeof device.send !== 'function') return;
+    const config = flags.get(device.id) ?? { clock: false, transport: false };
+    flags.set(device.id, config);
+    for (const key of ['clock', 'transport'] as const) {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = config[key];
+      input.onchange = () => { config[key] = input.checked; apply(); };
+      label.append(input, key === 'clock' ? ' Send Clock' : ' Send Transport');
+      sync.append(label);
+    }
   }
 
   function refresh(outputs: MIDIOutput[], accessGranted = true) {
@@ -345,14 +280,12 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     const unchanged = authorized && next.size === connected.size && outputs.every(p => connected.get(p.id) === p);
     status.textContent = !accessGranted ? 'Подключите MIDI для выбора выходов.' : outputs.length
       ? 'Подключено MIDI-выходов: ' + outputs.length : 'Устройства MIDI не обнаружены.';
-    if (unchanged) { midi.setRoutes(routes); showMode(); return; }
-    finish?.();
+    if (unchanged) { midi.setRoutes(routes); return; }
     monitor.log('Outputs ' + outputs.map(p => p.name + ' [' + p.id + '] ' + (p.state ?? '?')).join(', '));
     authorized = accessGranted;
     list.textContent = 'Выходы · ' + (outputs.map(p => outputName(p) + (typeof p.send === 'function' ? '' : ' · нет send()')).join(', ') || (authorized ? 'нет' : 'нет доступа'));
-    syncHeading.hidden = sync.hidden = !outputs.length;
     for (const [id, previous] of connected) {
-      if (next.get(id) === previous) continue;
+      if (next.get(id) === previous || id !== output) continue;
       remember(id);
       if (flags.get(id)?.clock || flags.get(id)?.transport) stopExternal();
       const remaining = { ...routes };
@@ -365,40 +298,13 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     function outputName(p: MIDIOutput) {
       return p.name && outputs.filter(o => o.name === p.name).length === 1 ? p.name : [p.name, p.id].filter(Boolean).join(' · ');
     }
-    for (const row of controls) {
-      if (row.id === undefined && outputs.length) row.id = outputs.length === 1 ? outputs[0].id : '';
-      row.port.replaceChildren(new Option(outputs.length ? 'Не выбран' : 'Нет портов', ''));
-      for (const p of outputs) row.port.add(new Option(outputName(p), p.id));
-      for (const c of controls) if (c.id && !connected.has(c.id) && !Array.from(row.port.options).some(o => o.value === c.id))
-        row.port.add(new Option('Отключён · ' + c.id, c.id));
-    }
-    sync.replaceChildren();
-    for (const p of outputs) {
-      if (typeof p.send !== 'function') continue;
-      const stale = pending.get(p.id);
-      if (stale) {
-        if (flags.get(p.id)?.transport) {
-          try { send(p, [0xfc]); } catch { failed(p.id); }
-        }
-        reset(p, stale);
-      }
-      const group = document.createElement('fieldset');
-      const legend = document.createElement('legend');
-      legend.textContent = outputName(p);
-      group.append(legend);
-      const config = flags.get(p.id) ?? { clock: false, transport: false };
-      flags.set(p.id, config);
-      for (const key of ['clock', 'transport'] as const) {
-        const label = document.createElement('label');
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.checked = config[key];
-        input.addEventListener('change', () => { config[key] = input.checked; apply(); });
-        label.append(input, key === 'clock' ? ' Send Clock' : ' Send Transport');
-        group.append(label);
-      }
-      sync.append(group);
-    }
+    if (output === undefined && outputs.length) output = outputs.length === 1 ? outputs[0].id : '';
+    port.replaceChildren(new Option(outputs.length ? 'Не выбран' : 'Нет портов', ''));
+    for (const p of outputs) port.add(new Option(outputName(p), p.id));
+    if (output && !connected.has(output)) port.add(new Option('Отключён · ' + output, output));
+    port.disabled = !outputs.length;
+    port.value = output ?? '';
+    drawSync();
     apply();
   }
   refresh([], false);
