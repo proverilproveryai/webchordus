@@ -151,6 +151,14 @@ export function setupMidiPanel(
   if (pages && button.hidden) status.textContent = window.isSecureContext
     ? 'Web MIDI недоступен в этом браузере. Каналы можно настроить без подключения.' : 'Для Web MIDI откройте HTTPS или localhost.';
 
+  // A wrapper can inject the bridge after the launcher has already opened.
+  if (web) get('tab-midi').addEventListener('click', () => {
+    if (button.hidden && typeof navigator.requestMIDIAccess === 'function') {
+      button.hidden = false;
+      status.textContent = 'Подключите MIDI для выбора выходов.';
+    }
+  });
+
   function refreshWeb() {
     try { updatePorts(); }
     catch {

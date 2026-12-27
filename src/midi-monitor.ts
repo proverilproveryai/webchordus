@@ -7,6 +7,7 @@ export function setupMidiMonitor(parent: HTMLElement) {
   panel.open = true;
   panel.innerHTML = `
     <summary>MIDI Monitor</summary>
+    <div>OK — вызов принят браузером. Приём проверяйте на другом устройстве.</div>
     <label><input type="checkbox"> Показывать Clock F8</label>
     <textarea readonly aria-label="Журнал MIDI" rows="7" spellcheck="false"></textarea>
     <button type="button">Копировать лог</button>
@@ -49,12 +50,16 @@ export function setupMidiMonitor(parent: HTMLElement) {
     }
   };
 
+  let format = 'array';
   const raw = new WeakMap<Port, Port>();
   const known = new WeakMap<Port, Port>();
-  function transmit(port: Port, data: number[] | Uint8Array | null, source: string, at?: number) {
+  function transmit(port: Port, bytes: number[] | null, source: string, at?: number) {
+    const data = bytes && format.startsWith('u8') ? new Uint8Array(bytes) : bytes;
     const device = raw.get(port) ?? port;
     const time = performance.now();
     const code = data?.[0];
+    // Only the scheduler may timestamp Clock. An immediate-only port must never queue F8.
+    if (data && code !== 0xf8 && at === undefined && format.endsWith('-ts')) at = time;
     const record = (result: string) => {
       const bytes = data ? Array.from(data, b => b.toString(16).padStart(2, '0')).join(' ').toUpperCase() : 'clear()';
       const channel = code !== undefined && code < 0xf0 ? 'Ch ' + ((code & 15) + 1) : 'System';
@@ -83,6 +88,9 @@ export function setupMidiMonitor(parent: HTMLElement) {
       id: String(device.id),
       get name() { return device.name; },
       get state() { return device.state; },
+      get connection() { return device.connection; },
+      open: typeof device.open === 'function' ? () => device.open() : undefined,
+      close: typeof device.close === 'function' ? () => device.close() : undefined,
       send: typeof device.send === 'function' ? (data: number[], at?: number) =>
         transmit(port, data, data[0] === 0xf8 ? 'Clock' : 'Transport', at) : undefined,
       clear: typeof device.clear === 'function' ? () => transmit(port, null, 'Clock') : undefined,
@@ -91,5 +99,9 @@ export function setupMidiMonitor(parent: HTMLElement) {
     known.set(device, port);
     return port;
   }
-  return { log, normalize, transmit };
+  function describe(port: Port) {
+    return (port.name || 'MIDI') + ' [' + typeof raw.get(port)?.id + ' ' + port.id + '] ' +
+      (port.state ?? '?') + '/' + (port.connection ?? '?');
+  }
+  return { log, normalize, transmit, describe, setFormat(value: string) { format = value; } };
 }

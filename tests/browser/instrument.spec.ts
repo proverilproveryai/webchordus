@@ -212,8 +212,13 @@ test('iPhone and iPad launch from the Home Screen in landscape', async ({ browse
       const page = await context.newPage();
       await page.setViewportSize({ width: height, height: width });
       await page.goto('/');
-      await expect(page.locator('#mobile-install')).toBeVisible();
+      await expect(page.locator('#mobile-install')).toBeHidden();
+      await expect(page.locator('#mobile-rotate')).toBeVisible();
       await expect(page.locator('#enter-fullscreen')).toBeHidden();
+      await page.setViewportSize({ width, height });
+      await page.locator('#enter-fullscreen').tap();
+      await expect(page.locator('.instrument')).toBeVisible();
+      await page.setViewportSize({ width: height, height: width });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
       await page.reload();
       await expect(page.locator('#mobile-rotate')).toBeVisible();
@@ -1428,4 +1433,151 @@ test('MIDI monitor and playable modules share mobile landscape', async ({ page }
     await page.locator('#tab-routing').click();
     await expect(page.locator('#web-outputs')).toBeHidden();
   }
+});
+
+test('launcher fullscreen is optional and transfers state to the header', async ({ page }) => {
+  await page.goto('/');
+  const button = page.locator('#launcher-fullscreen');
+  await expect(button).toBeVisible();
+  if (await button.isEnabled()) {
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#enter-fullscreen').click();
+    await expect(page.locator('#instrument-fullscreen')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#instrument-fullscreen').click();
+    await expect(page.locator('#instrument-fullscreen')).toHaveAttribute('aria-pressed', 'false');
+  }
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'iPad' });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: undefined });
+    Object.defineProperties(document, {
+      fullscreenEnabled: { value: false }, webkitFullscreenEnabled: { value: false },
+    });
+  });
+  await page.reload();
+  await expect(button).toBeDisabled();
+  await page.locator('#enter-fullscreen').click();
+  await expect(page.locator('.key').first()).toBeVisible();
+});
+
+test('launcher denial respects user gesture and keeps windowed entry available', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'fullscreenEnabled', { value: true });
+    Object.defineProperty(document, 'exitFullscreen', { value: async () => {} });
+    Object.defineProperty(Element.prototype, 'requestFullscreen', { value: async () => {
+      (window as any).gesture = navigator.userActivation.isActive;
+      throw new Error('denied');
+    } });
+  });
+  await page.goto('/');
+  await page.locator('#launcher-fullscreen').click();
+  expect(await page.evaluate(() => (window as any).gesture)).toBe(true);
+  await expect(page.locator('#launcher-screen-status')).toContainText('отклонил');
+  await page.locator('#enter-fullscreen').click();
+  await expect(page.locator('.key').first()).toBeVisible();
+});
+
+test('Network MIDI opens only Session 1, recovers and routes notes and realtime in both formats', async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: any[] = [];
+    const usb = { id: 'usb', name: 'Digitakt', open() { calls.push('USB open'); }, send() { calls.push('USB send'); } };
+    const session = {
+      id: 0 as number | string, name: 'Session 1', state: 'connected', connection: 'closed',
+      deny: true, opens: 0, clear() {},
+      async open() {
+        this.opens++;
+        if (this.deny) throw Error('busy');
+        this.connection = 'open';
+        access.dispatchEvent(new Event('statechange'));
+        return this;
+      },
+      send(data: number[] | Uint8Array, at?: number) {
+        if (this.connection !== 'open') throw Error('closed');
+        calls.push({ bytes: Array.from(data), format: data.constructor.name, timestamp: typeof at === 'number' });
+      },
+    };
+    const access = Object.assign(new EventTarget(), { outputs: [usb, session] });
+    Object.assign(window, { calls, session, access });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
+  });
+  await open(page);
+  await page.locator('#tab-midi').click();
+  await page.locator('#midi-enable').click();
+  await page.selectOption('#midi-output', '0');
+  await expect(page.locator('#midi-status')).toContainText('Не удалось открыть');
+  await page.evaluate(() => { (window as any).session.deny = false; });
+  await page.locator('#midi-enable').click();
+  await expect(page.locator('#midi-status')).toContainText('Порт открыт');
+  await page.locator('#web-sync input').first().check();
+  await page.locator('#web-sync input').last().check();
+  await page.locator('#midi-diagnostics summary').click();
+  for (const format of ['array','array-ts','u8','u8-ts']) {
+    await page.selectOption('#note-format', format);
+    const start = await page.evaluate(() => (window as any).calls.length);
+    await page.locator('.string').first().press('Space');
+    await page.locator('#transport-toggle').click();
+    await page.locator('#transport-toggle').click();
+    const packets = await page.evaluate(i => (window as any).calls.slice(i), start);
+    for (const code of [146,130,250,248,252]) {
+      const packet = packets.find((p: any) => p.bytes[0] === code);
+      expect(packet.format).toBe(format.startsWith('u8') ? 'Uint8Array' : 'Array');
+      expect(packet.timestamp).toBe(code === 248 || format.endsWith('ts'));
+    }
+  }
+  await page.evaluate(() => {
+    const { session, access } = window as any;
+    session.connection = 'closed';
+    access.dispatchEvent(new Event('statechange'));
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).session.opens)).toBe(3);
+  await page.evaluate(() => {
+    const { session, access } = window as any;
+    session.state = 'disconnected';
+    session.connection = 'closed';
+    access.dispatchEvent(new Event('statechange'));
+    access.outputs[1] = { ...session, state: 'connected', id: '0' };
+    access.dispatchEvent(new Event('statechange'));
+  });
+  await expect(page.locator('#midi-output')).toHaveValue('0');
+  await expect(page.locator('#web-sync input').first()).toBeChecked();
+  await page.locator('.string').first().press('Space');
+  const log = await page.evaluate(() => (window as any).calls);
+  expect(log.some((v: unknown) => typeof v === 'string')).toBe(false);
+  expect(log.slice(-2).map((p: any) => p.bytes[0])).toEqual([146,130]);
+  await expect(page.locator('#midi-monitor textarea')).toHaveValue(/open resolved Session 1 .*string 0.*connected.open/);
+});
+
+test('MIDI late bridge and delayed network open do not steal USB or its clock', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'requestMIDIAccess', { configurable: true, value: undefined });
+  });
+  await open(page);
+  await page.evaluate(() => {
+    const calls: string[] = [];
+    const usb = { id: 'usb', name: 'Digitakt', send(data: number[]) { calls.push('USB ' + data[0]); } };
+    const network = {
+      id: '0', name: 'Session 1', connection: 'closed',
+      open() { return new Promise<void>(resolve => {
+        (window as any).resolveOpen = () => { this.connection = 'open'; resolve(); };
+      }); },
+      close() { calls.push('close'); this.connection = 'closed'; },
+      send() { calls.push('unexpected'); },
+    };
+    Object.assign(window, { calls });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({ outputs: [network, usb] }) });
+  });
+  await page.locator('#tab-midi').click();
+  await page.locator('#midi-enable').click();
+  await page.selectOption('#midi-output', '0');
+  await page.selectOption('#midi-output', 'usb');
+  await page.evaluate(() => (window as any).resolveOpen());
+  await page.locator('#web-sync input').first().check();
+  await page.locator('#web-sync input').last().check();
+  await page.locator('.string').first().press('Space');
+  await page.locator('#transport-toggle').click();
+  await page.locator('#transport-toggle').click();
+  const calls = await page.evaluate(() => (window as any).calls as string[]);
+  expect(calls).not.toContain('unexpected');
+  expect(calls).toContain('close');
+  for (const code of [146,130,250,248,252]) expect(calls).toContain('USB ' + code);
 });

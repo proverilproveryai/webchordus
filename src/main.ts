@@ -187,24 +187,36 @@ function screenApi() {
   }
 }
 
+const launcherScreen = document.querySelector<HTMLButtonElement>('#launcher-fullscreen')!;
+const launcherStatus = document.querySelector<HTMLElement>('#launcher-screen-status')!;
 function syncFullscreen(): void {
-  if (!fullscreen) return;
   const active = Boolean(activeScreen());
   const unavailable = !screenApi();
-  fullscreen.hidden = embedded || standalone || (!pages && !active && unavailable);
-  fullscreen.disabled = pages && unavailable;
-  fullscreen.title = fullscreen.disabled ? 'Браузер не предоставляет или запрещает Fullscreen API' : '';
-  fullscreen.setAttribute('aria-label', fullscreen.title || (active ? 'Свернуть' : 'На весь экран'));
+  const reason = 'Полный экран недоступен. Можно играть в обычном окне.';
+  for (const button of [launcherScreen, fullscreen]) {
+    if (!button) continue;
+    button.hidden = embedded || standalone || (!pages && (button === launcherScreen || (!active && unavailable)));
+    button.disabled = pages && unavailable;
+    button.title = button.disabled ? reason : '';
+    button.textContent = active ? 'Свернуть' : 'На весь экран';
+    button.setAttribute('aria-label', button.textContent);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  launcherStatus.hidden = launcherScreen.hidden || !unavailable;
+  launcherStatus.textContent = unavailable ? reason : '';
   const info = document.getElementById('fullscreen-info');
-  if (info) info.textContent = standalone ? 'Полный экран · PWA' : fullscreen.title ||
+  if (info) info.textContent = standalone ? 'Полный экран · PWA' : unavailable ? reason :
     (active ? 'Полный экран включён' : 'Полный экран доступен');
-  fullscreen.textContent = active ? 'Свернуть' : 'На весь экран';
-  fullscreen.setAttribute('aria-pressed', String(active));
 }
 
 let noticeTimer = 0;
 function fullscreenError() {
   syncFullscreen();
+  if (pages && !entry.hidden) {
+    launcherStatus.textContent = 'Браузер отклонил запрос. Можно играть в обычном окне.';
+    launcherStatus.hidden = false;
+    return;
+  }
   const notice = application?.querySelector<HTMLElement>('#fullscreen-notice');
   if (!notice) return;
   notice.hidden = false;
@@ -214,7 +226,7 @@ function fullscreenError() {
 
 async function requestFullscreen(): Promise<void> {
   const api = screenApi();
-  if (!api || standalone || embedded) return;
+  if (!api || standalone || embedded) { syncFullscreen(); return; }
   try {
     const notice = application?.querySelector<HTMLElement>('#fullscreen-notice');
     if (notice) notice.hidden = true;
@@ -269,8 +281,7 @@ function leaveInstrument(): void {
 }
 
 const pages = !live && !vst3;
-const needsInstallation = () => !embedded && appleMobile && !standalone &&
-  !(pages && typeof navigator.requestMIDIAccess === 'function');
+const needsInstallation = () => !pages && !embedded && appleMobile && !standalone;
 
 function syncMobileLaunch(): void {
   const orientationReady = orientationAllowed();
@@ -300,17 +311,10 @@ if (pages && !standalone) {
   fit();
   window.visualViewport?.addEventListener('resize', fit);
   window.addEventListener('resize', fit);
-  // Some wrappers inject the MIDI bridge after the page script.
-  const retry = () => { if (!installGuide.hidden && !needsInstallation()) syncMobileLaunch(); };
-  window.addEventListener('pageshow', retry);
-  window.addEventListener('focus', retry);
-  if (appleMobile && needsInstallation()) {
-    const waitForBridge = window.setInterval(() => {
-      if (!needsInstallation()) { window.clearInterval(waitForBridge); retry(); }
-    }, 1000);
-    window.setTimeout(() => window.clearInterval(waitForBridge), 15000);
-  }
+  launcherScreen.addEventListener('click', requestFullscreen);
+  window.addEventListener('pageshow', syncFullscreen);
 }
+syncFullscreen();
 
 if (!live && !vst3) {
   document.querySelector<HTMLElement>('#pages-welcome')!.hidden = false;

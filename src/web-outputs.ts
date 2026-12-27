@@ -32,6 +32,9 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   let output = saved.output ?? previous;
   if (output != null) output = String(output);
   let connected = new Map<string, MIDIOutput>();
+  let active: MIDIOutput | undefined;
+  let opening: MIDIOutput | undefined;
+  const opened = new WeakSet<MIDIOutput>();
   const pending = new Map<string, Set<number>>();
   let routes: Partial<Record<Part, MidiRoute>> = {};
   const status = get('midi-status');
@@ -65,7 +68,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   get('midi-mode').remove();
   get('midi-panic').before(get('midi-enable'));
   const port = get('midi-output') as HTMLSelectElement;
-  port.onchange = () => { output = port.value; drawSync(); apply(); };
+  port.onchange = () => { output = port.value; drawSync(); selectOutput(); };
   const diagnostics = document.createElement('details');
   diagnostics.id = 'midi-diagnostics';
   diagnostics.innerHTML = '<summary>Диагностика MIDI</summary><div></div><div></div><div></div>';
@@ -74,9 +77,12 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   get('web-parts').innerHTML = '<div class="web-part" aria-hidden="true"><span>Партия</span>' +
     '<span>Out</span><span>Канал</span></div>';
   const [capability, list, traffic] = diagnostics.querySelectorAll('div');
-  const available = typeof navigator.requestMIDIAccess === 'function';
-  capability.textContent = 'Web MIDI · ' + (available ? 'есть' : 'нет') + ' / Secure Context · ' +
-    (window.isSecureContext ? 'да' : 'нет');
+  function capabilities() {
+    capability.textContent = 'Web MIDI · ' + (typeof navigator.requestMIDIAccess === 'function' ? 'есть' : 'нет') +
+      ' / Secure Context · ' + (window.isSecureContext ? 'да' : 'нет');
+  }
+  capabilities();
+  diagnostics.addEventListener('toggle', capabilities);
   let messages = 0, clocks = 0, last = '—';
   let pendingRender = false;
   function renderTraffic() {
@@ -98,9 +104,8 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   }
   diagnostics.addEventListener('toggle', renderTraffic);
   const monitor = setupMidiMonitor(panel);
-  function send(port: MIDIOutput, bytes: number[], origin = 'Reset', format = 'array') {
-    const packet = format.startsWith('u8') ? new Uint8Array(bytes) : bytes;
-    monitor.transmit(port, packet, origin, format.endsWith('-ts') ? performance.now() : undefined);
+  function send(port: MIDIOutput, bytes: number[], origin = 'Reset') {
+    monitor.transmit(port, bytes, origin);
     sent(port.id, bytes[0], bytes);
   }
   const sync = get('web-sync');
@@ -141,7 +146,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   for (const [label, value] of [['Array','array'], ['Array + timestamp','array-ts'],
     ['Uint8Array','u8'], ['Uint8Array + timestamp','u8-ts']]) encoding.add(new Option(label, value));
   const label = document.createElement('label');
-  label.append('Формат нот и Bend', encoding);
+  label.append('Формат MIDI', encoding);
   const screenInfo = document.createElement('div');
   screenInfo.id = 'fullscreen-info';
   const queue = document.createElement('input');
@@ -160,10 +165,9 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     updateTiming();
   };
   diagnostics.addEventListener('toggle', updateTiming);
-  let noteFormat = encoding.value;
   encoding.onchange = () => {
     silence();
-    noteFormat = encoding.value;
+    monitor.setFormat(encoding.value);
     apply();
   };
   let timer: number | undefined;
@@ -206,7 +210,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   get('midi-panic').addEventListener('click', () => {
     stopExternal();
     silence();
-    const device = connected.get(output ?? '');
+    const device = active;
     if (device) {
       remember(device.id);
       reset(device, pending.get(device.id)!);
@@ -222,8 +226,70 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     return 'Chords';
   }
 
-  function apply() {
+  // Only install note routes and sync after opening the selected port. Some
+  // iOS bridges expose send() alone and only support implicit opening.
+  async function closeOwned(device: MIDIOutput) {
+    if (!opened.delete(device) || typeof device.close !== 'function') return;
+    try { await device.close(); }
+    catch (error) { monitor.log('close ERROR ' + monitor.describe(device) + ' ' + String(error)); }
+  }
+
+  function selectOutput() {
     const device = connected.get(output ?? '');
+    if (device && device === opening) return;
+    const previous = active;
+    const mustOpen = device && typeof device.open === 'function' &&
+      device.connection !== 'open' && !(device === active && !device.connection);
+    opening = mustOpen ? device : undefined;
+    active = mustOpen ? undefined : device;
+    if (previous && previous !== active && (flags.get(previous.id)?.transport || flags.get(previous.id)?.clock)) stopExternal();
+    apply();
+    if (previous && previous !== device) void closeOwned(previous);
+    if (!device) {
+      if (authorized && output && connected.size) status.textContent = 'Выбранный порт отключён. Обновите MIDI после подключения.';
+      else if (connected.size) status.textContent = 'Выберите MIDI Output.';
+      return;
+    }
+    if (!mustOpen) {
+      if (device.connection === 'open') status.textContent = 'Порт открыт · ' + (device.name || device.id);
+      else if (typeof device.open !== 'function') status.textContent = 'Подключено MIDI-выходов: ' + connected.size;
+      monitor.log('Selected ' + monitor.describe(device) +
+        (typeof device.open === 'function' ? '' : ' · implicit open'));
+      return;
+    }
+    status.textContent = 'Открываем MIDI · ' + (device.name || device.id);
+    monitor.log('open() ' + monitor.describe(device));
+    void openSelected(device);
+  }
+
+  async function openSelected(device: MIDIOutput) {
+    try {
+      await device.open();
+      opened.add(device);
+      if (device !== opening || connected.get(output ?? '') !== device) {
+        if (device !== active) void closeOwned(device);
+        return;
+      }
+      opening = undefined;
+      monitor.log('open resolved ' + monitor.describe(device));
+      if (device.state === 'disconnected' || device.connection === 'pending') {
+        status.textContent = 'MIDI ожидает подключения. Обновите список устройств.';
+        return;
+      }
+      active = device;
+      status.textContent = device.connection === 'open' ? 'Порт открыт · ' + (device.name || device.id) :
+        'Открытие порта не подтверждено · ' + (device.name || device.id);
+      apply();
+    } catch (error) {
+      monitor.log('open ERROR ' + monitor.describe(device) + ' ' + String(error));
+      if (device !== opening) return;
+      opening = undefined;
+      status.textContent = 'Не удалось открыть MIDI-выход. Нажмите «Обновить MIDI».';
+    }
+  }
+
+  function apply() {
+    const device = active;
     if (device && pending.has(device.id)) {
       if (flags.get(device.id)?.transport) {
         try { send(device, [0xfc]); } catch { failed(device.id); }
@@ -241,7 +307,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
         ' [' + (id || '—') + '] | Ch ' + channel.value + ' | ' + (!enabled.checked ? 'Out off' : valid ? 'OK' : 'no output'));
       if (enabled.checked && valid) next[part] = {
         id: device.id, channel: Number(channel.value), send: bytes => {
-          send(device, bytes, eventSource(part), noteFormat);
+          send(device, bytes, eventSource(part));
         },
       };
     }
@@ -250,7 +316,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     title.textContent = routes.pads ? 'Padboard · MIDI ' + routes.pads.channel : 'Padboard · нет MIDI';
     midi.setRoutes(routes);
     const now = performance.now();
-    master.configure([...connected.values()].filter(p => p.id === output && typeof p.send === 'function'), flags, now);
+    master.configure(device && typeof device.send === 'function' ? [device] : [], flags, now);
     pump(now);
     try { localStorage.setItem(storageKey, JSON.stringify({ routes: choices, sync: [...flags], output })); }
     catch { status.textContent = 'Настройки MIDI доступны до перезагрузки страницы.'; }
@@ -280,7 +346,17 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     const unchanged = authorized && next.size === connected.size && outputs.every(p => connected.get(p.id) === p);
     status.textContent = !accessGranted ? 'Подключите MIDI для выбора выходов.' : outputs.length
       ? 'Подключено MIDI-выходов: ' + outputs.length : 'Устройства MIDI не обнаружены.';
-    if (unchanged) { midi.setRoutes(routes); return; }
+    if (unchanged) {
+      const current = next.get(output ?? '');
+      if (current && !opening && (current !== active || current.connection === 'closed' ||
+          current.connection === 'pending')) selectOutput();
+      else if (active) {
+        if (active.connection === 'open') status.textContent = 'Порт открыт · ' + (active.name || active.id);
+        monitor.log('State ' + monitor.describe(active));
+        apply();
+      }
+      return;
+    }
     monitor.log('Outputs ' + outputs.map(p => p.name + ' [' + p.id + '] ' + (p.state ?? '?')).join(', '));
     authorized = accessGranted;
     list.textContent = 'Выходы · ' + (outputs.map(p => outputName(p) + (typeof p.send === 'function' ? '' : ' · нет send()')).join(', ') || (authorized ? 'нет' : 'нет доступа'));
@@ -305,7 +381,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     port.disabled = !outputs.length;
     port.value = output ?? '';
     drawSync();
-    apply();
+    selectOutput();
   }
   refresh([], false);
   return { refresh, change, failed, stopExternal, hasOutputs: () => connected.size > 0 };
