@@ -1717,3 +1717,51 @@ test('External Clock disconnect releases notes, reconnect waits for transport', 
   await expect(page.locator('.instrument')).toHaveAttribute('data-transport', 'stopped');
   expect(errors).toEqual([]);
 });
+
+test('External Clock beat follows Arp, freezes on Stop and exports the incoming stream', async ({ page }) => {
+  const { packets, errors } = await externalRig(page);
+  const dial = page.locator('#transport-tempo');
+  if (page.context().browser()?.browserType().name() === 'chromium') {
+    await page.locator('#audio').click();
+    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await page.locator('#tab-effects').click();
+    await page.locator('#tab-fx-FX1').click();
+    await page.locator('#fx-FX1-type').selectOption('auto-wah');
+    await page.locator('#tab-midi').click();
+  }
+  await armHarpArp(page);
+  await page.locator('#midi-monitor input').check();
+  await page.evaluate(() => (window as any).stream());
+  await expect(dial).toHaveAttribute('data-playing', '');
+  await expect(dial).toHaveAttribute('data-beat', '2');
+  await expect(dial).toHaveAttribute('data-bpm', '120.0');
+  expect((await packets()).filter(p => p[0] === 146).length).toBeGreaterThan(1);
+  await page.evaluate(() => (window as any).incoming(252));
+  await expect(dial).not.toHaveAttribute('data-playing', '');
+  const stopped = await dial.getAttribute('data-beat');
+  const length = (await packets()).length;
+  await page.waitForTimeout(620);
+  await expect(dial).toHaveAttribute('data-beat', stopped!);
+  expect((await packets()).length).toBe(length);
+  await page.evaluate(() => (window as any).incoming(242, 12, 0, 251));
+  await expect(dial).toHaveAttribute('data-beat', '4');
+  await page.evaluate(() => (window as any).incoming(250));
+  await expect(dial).toHaveAttribute('data-beat', '1');
+  await page.evaluate(() => { (window as any).end(); (window as any).incoming(252); });
+  await page.locator('#midi-clock-settings summary').click();
+  const download = page.waitForEvent('download');
+  await page.locator('#clock-export').click();
+  const csv = await (await download).createReadStream();
+  let text = '';
+  for await (const chunk of csv) text += chunk;
+  expect(text).toContain('phase_error_ms');
+  expect(text).toMatch(/,F8,.*120,playing,/);
+  expect(text).toMatch(/,F8,.*120,stopped,/);
+  await page.selectOption('#clock-mode', 'internal');
+  await page.locator('#transport-toggle').click();
+  await expect(dial).toHaveAttribute('data-playing', '');
+  await expect(dial).toHaveAttribute('data-beat', '2');
+  await page.locator('#transport-toggle').click();
+  await expect(dial).not.toHaveAttribute('data-playing', '');
+  expect(errors).toEqual([]);
+});

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Arpeggiator } from '../src/arpeggiator.ts';
 import { MidiClock } from '../src/clock.ts';
 
 const send = (clock: MidiClock, time: number, ...bytes: number[]) =>
@@ -127,4 +128,102 @@ test('tempo ramps between plateaus without restarting the musical timeline', () 
       count++;
     }
   }
+});
+
+test('coalesced F8 bursts track tempo without inflating the clock or inventing steps', () => {
+  for (const bpm of [60, 90, 120, 180]) for (const batch of [2, 4, 8]) {
+    const clock = new MidiClock();
+    send(clock, 0, 0xfa);
+    let last = -1;
+    for (let i = 0; i < 96; i++) {
+      const now = 5 + i * batch * 2500 / bpm + 4 * Math.sin(i * 2.75);
+      send(clock, now, ...Array(batch).fill(0xf8));
+      const s = clock.read(now);
+      assert.ok(s.state === 'playing');
+      if (i > 32) assert.ok(Math.abs(s.bpm - bpm) < 1);
+      assert.ok(s.beat >= last);
+      last = s.beat;
+      assert.equal(clock.snapshot(now).receivedTicks, (i + 1) * batch);
+    }
+  }
+});
+
+test('repeated starts wait for F8 and a continuing clock cannot move Stop', () => {
+  const clock = new MidiClock();
+  for (let i = 0; i < 10; i++) {
+    const now = i * 1000;
+    send(clock, now, 0xfa);
+    assert.equal(clock.snapshot(now).status, 'waiting');
+    send(clock, now + 1, 0xf8);
+    const first = clock.read(now + 1);
+    assert.ok(first.state === 'playing' && first.beat === 0);
+    ticks(clock, now + 21, 120, 25);
+    const moving = clock.read(now + 522);
+    send(clock, now + 523, 0xfc);
+    ticks(clock, now + 545, 120, 21);
+    const frozen = clock.read(now + 980);
+    assert.ok(moving.state === 'playing' && frozen.state === 'stopped');
+    assert.equal(frozen.beat, moving.beat);
+  }
+});
+
+test('jitter and batches deliver each Arp sixteenth once on the shared beat grid', () => {
+  for (const bpm of [60, 90, 120, 180]) for (const batch of [1, 4, 8]) {
+    const clock = new MidiClock();
+    const indices: number[] = [];
+    const arp = new Arpeggiator('lower', {
+      scheduleAudio: () => () => {}, playMidi: () => {},
+    }, step => indices.push(step.index));
+    arp.setArmed(true);
+    arp.handleNotes([{ type: 'noteOn', voice: 'x', note: 60, window: 'lower', velocity: 90, timbre: 'harp' }]);
+    const period = 2500 / bpm;
+    let group = 0;
+    for (let now = 0; now < period * 480; now += 3) {
+      const at = group * batch * period + 4 * Math.sin(group * 2.75);
+      if (now >= at) {
+        if (!group) send(clock, now, 0xfa);
+        clock.receive([{ at, bytes: Array(batch).fill(0xf8) }], now);
+        group++;
+      }
+      const state = clock.read(now);
+      arp.update(state, now);
+      if (state.state === 'playing' && indices.length) {
+        assert.ok(Math.abs((indices.at(-1)! / 4) - state.beat) < .28);
+      }
+    }
+    assert.ok(indices.length >= 80);
+    indices.forEach((value, i) => assert.ok(value === i, bpm + ' BPM, group ' + batch + ', step ' + i));
+  }
+});
+
+test('phase relocks after abrupt tempo changes in eight-tick bursts', () => {
+  const clock = new MidiClock();
+  let time = 0;
+  let index = 0;
+  send(clock, time, 0xfa);
+  for (const bpm of [120, 180, 60, 90, 120]) {
+    for (let j = 0; j < 144; j += 8) {
+      const now = time + Math.sin(j * 2.7) * 3;
+      send(clock, now, ...Array(8).fill(0xf8));
+      const s = clock.read(now);
+      assert.ok(s.state === 'playing');
+      if (j === 136) {
+        assert.ok(Math.abs(s.bpm - bpm) < .5);
+        assert.ok(Math.abs(s.beat * 24 - index) < .25);
+      }
+      time += 8 * 2500 / bpm;
+      index += 8;
+    }
+  }
+});
+
+test('one missing F8 is reported as a long gap without fabricating a received tick', () => {
+  const clock = new MidiClock();
+  send(clock, 0, 0xfa);
+  for (let i = 0; i < 96; i++) if (i !== 32) send(clock, i * 2500 / 120, 0xf8);
+  const state = clock.snapshot(2000);
+  assert.equal(state.longGaps, 1);
+  assert.equal(state.receivedTicks, 95);
+  assert.equal(state.bpm, 120);
+  assert.equal(state.status, 'playing');
 });

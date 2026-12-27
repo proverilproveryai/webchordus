@@ -182,6 +182,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
 
   function change(event: TransportEvent, now: number) {
     master.change(event, now);
+    follower.beat();
     updateTiming();
     if (diagnostics.open) renderTraffic();
     pump(now);

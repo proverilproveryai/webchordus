@@ -1676,5 +1676,45 @@ button.primary:enabled, #live-pair:enabled {
 #clock-lights [data-on] { color: var(--blue); }
 #clock-lights [data-on]::before { background: currentColor; }
 #web-clock #clock-state { margin-inline-start: auto; overflow-wrap: anywhere; }
-[data-web-pads][data-clock="external"] #transport-tempo { white-space: nowrap; padding-inline: 3px; font-size: .77rem; }
 [data-web-pads][data-clock="external"] #internal-transport button:disabled { opacity: 1; cursor: default; }
+
+/* The existing tempo control remains editable in Internal mode. */
+[data-web-pads] .tempo-control { display: grid; place-items: center; }
+[data-web-pads] #internal-transport #transport-tempo {
+  --ring: #afa99e;
+  position: relative;
+  inline-size: 46px;
+  block-size: 46px;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  font-size: 0;
+  background: transparent;
+  color: inherit;
+}
+[data-web-pads] #transport-tempo[data-beat="2"] { --sector: 90deg; }
+[data-web-pads] #transport-tempo[data-beat="3"] { --sector: 180deg; }
+[data-web-pads] #transport-tempo[data-beat="4"] { --sector: 270deg; }
+[data-web-pads] #internal-transport #transport-tempo[data-playing] { --ring: var(--accent); }
+[data-web-pads] #transport-tempo::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from var(--sector, 0deg), var(--ring) 0deg 90deg, #0002 90deg);
+  --segments: repeating-conic-gradient(transparent 0deg 3deg, black 3deg 87deg, transparent 87deg 90deg);
+  -webkit-mask: radial-gradient(transparent 54%, black 56%), var(--segments);
+  -webkit-mask-composite: source-in;
+  mask: radial-gradient(transparent 54%, black 56%), var(--segments);
+  mask-composite: intersect;
+}
+[data-web-pads] #transport-tempo::after {
+  content: attr(data-bpm);
+  font: 650 11px/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 530px) {
+  [data-web-pads] #internal-transport #transport-tempo { inline-size: 39px; block-size: 39px; }
+  [data-web-pads] #transport-tempo::after { font-size: 9px; }
+}
