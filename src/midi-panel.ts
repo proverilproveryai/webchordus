@@ -114,14 +114,25 @@ export function setupMidiPanel(
   }
 
   function updatePorts(initial = false): void {
-    const outputs = Array.from(access?.outputs.values() ?? []).filter(port => port.state === 'connected');
-    const inputs = Array.from(access?.inputs.values() ?? []).filter(port => port.state === 'connected');
+    // iOS bridges may expose arrays or forEach only, and omit MIDIPort.state.
+    const outputs: MIDIOutput[] = [];
+    const outputMap = access?.outputs;
+    if (!outputMap) throw new Error('Missing MIDI outputs');
+    const add = (port: MIDIOutput) => {
+      if (port.state !== 'disconnected') outputs.push(port);
+    };
+    if (typeof outputMap.forEach === 'function') outputMap.forEach(add);
+    else for (const port of outputMap.values()) add(port);
     if (web) web.refresh(outputs);
     else for (const slot of PLAYING_WINDOWS) {
       populate(ports[slot], outputs, initial && outputs.length === 1 ? outputs[0].id : undefined);
     }
+    const inputMap = access?.inputs;
+    clockSettings.hidden = !inputMap || typeof inputMap.values !== 'function' || typeof inputMap.get !== 'function';
+    const inputs = !inputMap || clockSettings.hidden ? [] : Array.from(inputMap.values()).filter(p => p.state === 'connected');
     populate(clockPort, inputs);
-    selectInput(clockPort.value);
+    if (!clockSettings.hidden) selectInput(clockPort.value);
+    else if (source) { source.onmidimessage = null; source = undefined; showClock(false); }
     if (!web) {
       status.textContent = outputs.length ? '' : 'MIDI-выходы не найдены.';
       applyRoutes();
@@ -136,14 +147,38 @@ export function setupMidiPanel(
   }
   clockPort.addEventListener('change', () => selectInput(clockPort.value));
 
-  button.hidden = typeof navigator.requestMIDIAccess !== 'function' || (pages && !window.isSecureContext);
+  button.hidden = typeof navigator.requestMIDIAccess !== 'function';
   if (pages && button.hidden) status.textContent = window.isSecureContext
     ? 'Web MIDI недоступен в этом браузере. Каналы можно настроить без подключения.' : 'Для Web MIDI откройте HTTPS или localhost.';
+
+  function refreshWeb() {
+    try { updatePorts(); }
+    catch {
+      web?.refresh([]);
+      status.textContent = 'Не удалось прочитать MIDI-выходы. Повторите подключение.';
+    }
+  }
 
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
-      access = await navigator.requestMIDIAccess();
+      const next = await navigator.requestMIDIAccess();
+      if (web && access && access !== next) {
+        access.removeEventListener?.('statechange', refreshWeb);
+        if (access.onstatechange === refreshWeb) access.onstatechange = null;
+      }
+      const changed = access !== next;
+      access = next;
+      if (web) {
+        if (changed) {
+          if (typeof access.addEventListener === 'function') access.addEventListener('statechange', refreshWeb);
+          else try { access.onstatechange = refreshWeb; } catch { /* Manual refresh remains available. */ }
+        }
+        refreshWeb();
+        button.textContent = 'Обновить MIDI';
+        button.disabled = false;
+        return;
+      }
       access.addEventListener('statechange', () => updatePorts());
       clockSettings.hidden = false;
       if (!web) upperRoute.hidden = false;
@@ -154,8 +189,7 @@ export function setupMidiPanel(
       button.hidden = true;
       updatePorts(true);
     } catch (error) {
-      status.textContent = web && error instanceof DOMException &&
-        ['SecurityError', 'NotAllowedError'].includes(error.name)
+      status.textContent = web && ['SecurityError', 'NotAllowedError'].includes((error as Error)?.name)
         ? 'Доступ к MIDI запрещён. Проверьте разрешения сайта и повторите подключение.'
         : 'Не удалось получить доступ к MIDI.';
       button.disabled = false;

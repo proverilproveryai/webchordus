@@ -874,7 +874,8 @@ button.primary:enabled, #live-pair:enabled {
 }
 [data-production][data-playing] .instrument {
   --lower-share: 28%;
-  height: 100dvh;
+  height: var(--play-height, 100dvh);
+  max-width: var(--play-width, 100%);
   min-height: 0;
   overflow: hidden;
 }
@@ -1609,3 +1610,8 @@ button.primary:enabled, #live-pair:enabled {
 #web-outputs #midi-status { margin: 0; font-size: .82rem; }
 #midi-diagnostics { overflow-wrap: anywhere; font-size: .8rem; line-height: 1.5; }
 #midi-diagnostics summary { cursor: pointer; color: var(--blue); padding-block: 8px; }
+
+#midi-probe { display: grid; gap: 6px; margin-block: 8px; }
+#midi-probe select { max-width: 100%; min-height: 40px; }
+#midi-probe .probe-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#midi-probe button { min-height: 42px; }

@@ -72,7 +72,7 @@ test('no clear support never queues a future tick or flushes a backlog', () => {
   master.pump(0);
   master.pump(1);
   master.pump(2000);
-  assert.deepEqual(scheduled, [0, 2000]);
+  assert.deepEqual(scheduled, [undefined, undefined]);
 });
 
 test('three ports preserve velocity, re-routing centers pitch and releases old notes only', () => {
@@ -109,4 +109,24 @@ test('tempo at an exact clock boundary never repeats the tick or resets unrelate
   assert.deepEqual(delivered, [0]);
   assert.equal(scheduled.length, 1);
   assert.equal(scheduled[0], 60000 / 2160);
+});
+
+test('rejected timestamp or clear preserves immediate clock and Stop', () => {
+  for (const error of ['timestamp', 'clear']) {
+    const { source, master, output } = rig();
+    const sent: number[] = [];
+    output.send = function(bytes, at) {
+      if (error === 'timestamp' && arguments.length > 1) throw Error('unsupported');
+      sent.push(bytes[0]);
+    };
+    output.clear = () => { throw Error('unsupported'); };
+    source.start(0);
+    master.change('start', 0);
+    master.pump(0);
+    source.stop(5);
+    master.change('stop', 5);
+    assert.equal(master.scheduled(output), false);
+    assert.equal(sent.at(-1), 252);
+    if (error === 'timestamp') assert.deepEqual(sent, [250, 248, 252]);
+  }
 });

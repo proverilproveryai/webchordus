@@ -7,6 +7,32 @@ type Target = SyncFlags & { port: SyncOutput; next: number };
 
 // Only Clock uses future timestamps. Musical gestures and transport go out immediately.
 export class MidiMaster {
+  private manual = new WeakSet<SyncOutput>();
+  private immediate = new WeakSet<SyncOutput>();
+
+  useQueue(port: SyncOutput, enable: boolean) {
+    if (enable) this.manual.delete(port);
+    else this.manual.add(port);
+  }
+
+  scheduled(port: SyncOutput) {
+    return this.canSchedule(port) && !this.manual.has(port);
+  }
+
+  canSchedule(port: SyncOutput) {
+    return typeof port.clear === 'function' && !this.immediate.has(port);
+  }
+
+  fallback(port: SyncOutput) {
+    this.immediate.add(port);
+  }
+
+  private cancel(port: SyncOutput) {
+    if (!this.scheduled(port)) return;
+    try { port.clear!(); }
+    catch { this.fallback(port); }
+  }
+
   private targets = new Map<string, Target>();
   private source: InternalTransport;
   private failed: (id: string) => void;
@@ -20,7 +46,8 @@ export class MidiMaster {
   }
 
   private send(t: Target, status: number, at?: number) {
-    t.port.send([status], at);
+    if (at === undefined) t.port.send([status]);
+    else t.port.send([status], at);
     this.sent?.(t.port.id, status);
   }
 
@@ -50,7 +77,7 @@ export class MidiMaster {
       }
       this.targets.delete(id);
       this.deliver(t, () => {
-        if (t.clock) t.port.clear?.();
+        if (t.clock) this.cancel(t.port);
         if (s.state === 'playing' && t.port.state !== 'disconnected' && t.transport && (!same || !choice?.transport)) this.send(t, 0xfc);
       });
     }
@@ -64,7 +91,7 @@ export class MidiMaster {
   change(event: TransportEvent, now: number) {
     const s = this.source.read(now);
     for (const t of this.targets.values()) this.deliver(t, () => {
-      if (t.clock && (event === 'stop' || event === 'tempo')) t.port.clear?.();
+      if (t.clock && (event === 'stop' || event === 'tempo')) this.cancel(t.port);
       if (t.port.state !== 'disconnected' && t.transport && event !== 'tempo') {
         this.send(t, event === 'start' ? 0xfa : event === 'continue' ? 0xfb : 0xfc);
       }
@@ -89,9 +116,16 @@ export class MidiMaster {
         // Absolute tick numbers prevent cumulative rounding drift. Never burst a stale backlog.
         if (t.next < tick - 1) t.next = Math.ceil(tick);
         // A port without clear() cannot safely cancel future timestamps.
-        const horizon = t.port.clear ? 45 : 0;
+        let horizon = this.scheduled(t.port) ? 45 : 0;
         while ((t.next - tick) * period <= horizon) {
-          this.send(t, 0xf8, Math.max(now, now + (t.next - tick) * period));
+          if (horizon) {
+            try { this.send(t, 0xf8, Math.max(now, now + (t.next - tick) * period)); }
+            catch {
+              this.fallback(t.port);
+              horizon = 0;
+              continue;
+            }
+          } else this.send(t, 0xf8);
           t.next++;
         }
         if (!horizon) delay = Math.min(delay, (t.next - tick) * period);

@@ -223,10 +223,14 @@ function leaveInstrument(): void {
   if (document.fullscreenElement) void document.exitFullscreen().catch(syncFullscreen);
 }
 
+const pages = !live && !vst3;
+const needsInstallation = () => !embedded && appleMobile && !standalone &&
+  !(pages && typeof navigator.requestMIDIAccess === 'function');
+
 function syncMobileLaunch(): void {
   const orientationReady = orientationAllowed();
   const rotateVst = mobileVst && !orientationReady;
-  const needsInstall = !embedded && appleMobile && !standalone;
+  const needsInstall = needsInstallation();
   const canPlay = !needsInstall && orientationReady;
   root.toggleAttribute('data-vst3-rotate', rotateVst);
   enter.hidden = !canPlay;
@@ -241,6 +245,28 @@ function syncMobileLaunch(): void {
   }
 }
 
+if (pages && !standalone) {
+  const fit = () => {
+    const viewport = window.visualViewport;
+    if (viewport && viewport.scale !== 1) return;
+    root.style.setProperty('--play-height', Math.floor(viewport?.height || innerHeight) + 'px');
+    root.style.setProperty('--play-width', Math.floor(viewport?.width || innerWidth) + 'px');
+  };
+  fit();
+  window.visualViewport?.addEventListener('resize', fit);
+  window.addEventListener('resize', fit);
+  // Some wrappers inject the MIDI bridge after the page script.
+  const retry = () => { if (!installGuide.hidden && !needsInstallation()) syncMobileLaunch(); };
+  window.addEventListener('pageshow', retry);
+  window.addEventListener('focus', retry);
+  if (appleMobile && needsInstallation()) {
+    const waitForBridge = window.setInterval(() => {
+      if (!needsInstallation()) { window.clearInterval(waitForBridge); retry(); }
+    }, 1000);
+    window.setTimeout(() => window.clearInterval(waitForBridge), 15000);
+  }
+}
+
 if (!live && !vst3) {
   document.querySelector<HTMLElement>('#pages-welcome')!.hidden = false;
   document.querySelector<HTMLElement>('#live-help')!.hidden = false;
@@ -248,9 +274,9 @@ if (!live && !vst3) {
 
 enter.textContent = standalone && !live && !vst3 ? 'Играть автономно' : 'Открыть инструмент';
 enter.addEventListener('click', () => {
-  if ((!embedded && appleMobile && !standalone) || !orientationAllowed()) return;
+  if (needsInstallation() || !orientationAllowed()) return;
   wantsInstrument = true;
-  requestFullscreen();
+  if (!pages) requestFullscreen();
   showInstrument();
 });
 document.addEventListener('fullscreenchange', syncFullscreen);

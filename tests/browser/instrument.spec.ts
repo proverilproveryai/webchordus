@@ -123,8 +123,7 @@ test('full screen uses the whole instrument and has a visible exit', async ({ pa
   await expect(page.locator('#back-to-launcher')).toBeInViewport();
   await expect(page.locator('.visual button', { hasText: /На весь экран|Вынести проекцию/ })).toHaveCount(0);
   if (supported) {
-    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName)).toBe('HTML');
-    await page.evaluate(() => document.exitFullscreen());
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
     await expect(page.locator('.instrument')).toBeVisible();
     await expect(page.locator('#instrument-fullscreen')).toBeInViewport();
     await page.locator('#instrument-fullscreen').click();
@@ -1205,4 +1204,88 @@ test('Web MIDI permission retry, empty port list and diagnostic traffic', async 
   await page.locator('#transport-toggle').click();
   await expect(diagnostic).toContainText(/Clock F8 · [1-9]/);
   await page.locator('#transport-toggle').click();
+});
+
+test('iPad MIDI browser launches in tab, fits browser bars and handles a partial API', async ({ browser }) => {
+  const { defaultBrowserType, ...options } = devices['iPad (gen 7)'];
+  const context = await browser.newContext({ ...options, viewport: { width: 1080, height: 675 } });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const events: number[][] = [];
+      const port = { id: 'ipad', name: 'Tablet', send(data: number[]) {
+        if (arguments.length > 1) throw Error('Immediate only');
+        events.push(data);
+      } };
+      const access = { outputs: [port] };
+      Object.assign(window, { events, access, port });
+      Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
+    });
+    await page.goto('/');
+    await expect(page.locator('#mobile-install')).toBeHidden();
+    await page.locator('#enter-fullscreen').tap();
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    for (const height of [575, 690]) {
+      await page.setViewportSize({ width: 1080, height });
+      await expect.poll(() => page.locator('.instrument').evaluate(el =>
+        Math.round(el.getBoundingClientRect().bottom - visualViewport!.height))).toBe(0);
+      await expect(page.locator('#lower-window')).toBeInViewport({ ratio: 0.99 });
+    }
+    await page.locator('#tab-routing').tap();
+    await page.locator('#midi-enable').tap();
+    await page.locator('#midi-diagnostics summary').tap();
+    const probe = page.locator('#midi-probe');
+    await expect(probe).toContainText('нет clear()');
+    await expect(probe.locator('[data-test=clear]')).toBeDisabled();
+    await probe.locator('[data-test=poly]').tap();
+    await expect.poll(() => page.evaluate(() => (window as any).events.slice(-6))).toEqual([
+      [144,60,96],[144,64,96],[144,67,96],[128,60,0],[128,64,0],[128,67,0],
+    ]);
+    await probe.locator('[data-test=bend]').tap();
+    await expect.poll(() => page.evaluate(() => (window as any).events.slice(-4))).toEqual([
+      [144,60,96],[224,0,96],[128,60,0],[224,0,64],
+    ]);
+    await page.evaluate(() => {
+      const w = window as any;
+      w.access.outputs = [];
+      w.access.onstatechange();
+    });
+    await expect(page.locator('#midi-status')).toContainText('не обнаружены');
+    await page.evaluate(() => { const w = window as any; w.access.outputs = [w.port]; });
+    await page.locator('#midi-enable').tap();
+    await expect(page.locator('#midi-status')).toContainText('Подключено MIDI-выходов: 1');
+  } finally { await context.close(); }
+});
+
+test('MIDI probe schedules one F8, clears it and allows manual queue bypass', async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: unknown[] = [];
+    const output = {
+      id: 'm', name: 'Monitor', state: 'connected',
+      send(bytes: number[], time?: number) {
+        calls.push([bytes[0], time === undefined ? null : Math.round(time - performance.now())]);
+      },
+      clear() { calls.push('clear'); },
+    };
+    Object.assign(window, { calls });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({
+      outputs: new Map([['m', output]]),
+    }) });
+  });
+  await open(page);
+  await page.locator('#tab-routing').click();
+  await page.locator('#midi-enable').click();
+  await page.locator('#midi-diagnostics summary').click();
+  const probe = page.locator('#midi-probe');
+  await probe.locator('[data-test=clear]').click();
+  const calls = await page.evaluate(() => (window as any).calls);
+  expect(calls.at(-1)).toBe('clear');
+  expect(calls.at(-2)[0]).toBe(248);
+  expect(calls.at(-2)[1]).toBeGreaterThan(450);
+  await probe.locator('input').uncheck();
+  await expect(probe.locator('[data-test=timestamp]')).toBeDisabled();
+  await page.locator('#web-sync input').first().check();
+  await page.locator('#transport-toggle').click();
+  await page.locator('#transport-toggle').click();
+  expect(await page.evaluate(() => (window as any).calls.at(-1))).toEqual([248, null]);
 });
