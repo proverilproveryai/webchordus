@@ -1413,7 +1413,11 @@ test('MIDI monitor and playable modules share mobile landscape', async ({ page }
     await connectMidi(page);
     await expect(page.locator('#instrument-fullscreen')).toBeDisabled();
     await expect(page.locator('#tab-midi')).toBeInViewport({ ratio: .99 });
+    const exportClock = page.locator('#midi-diagnostics #clock-export');
+    await expect(exportClock).toBeHidden();
     await page.locator('#midi-diagnostics summary').click();
+    await exportClock.scrollIntoViewIfNeeded();
+    await expect(exportClock).toBeInViewport();
     await page.locator('#midi-monitor textarea').scrollIntoViewIfNeeded();
     await expect(page.locator('#midi-monitor textarea')).toBeInViewport();
     await page.locator('.string').first().press('Space');
@@ -1748,13 +1752,27 @@ test('External Clock beat follows Arp, freezes on Stop and exports the incoming 
   await page.evaluate(() => { (window as any).end(); (window as any).incoming(252); });
   await expect(page.locator('#midi-clock-settings')).toBeHidden();
   const download = page.waitForEvent('download');
-  await page.locator('#clock-export').evaluate(el => (el as HTMLElement).click());
+  await page.locator('#midi-diagnostics #clock-export').click();
   const csv = await (await download).createReadStream();
   let text = '';
   for await (const chunk of csv) text += chunk;
   expect(text).toContain('phase_error_ms');
   expect(text).toMatch(/,F8,.*120,playing,/);
   expect(text).toMatch(/,F8,.*120,stopped,/);
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async () => { throw new Error('denied'); } },
+  }));
+  const copy = page.getByRole('button', { name: 'Копировать CSV' });
+  await copy.click();
+  const manual = page.getByLabel('Clock CSV для ручного копирования');
+  await expect(manual).toBeVisible();
+  await expect(manual).toHaveValue(text);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async value => { (window as any).copiedCSV = value; };
+  });
+  await copy.click();
+  await expect(manual).toBeHidden();
+  expect(await page.evaluate(() => (window as any).copiedCSV)).toBe(text);
   await page.selectOption('#clock-mode', 'internal');
   await page.locator('#transport-toggle').click();
   await expect(dial).toHaveAttribute('data-playing', '');

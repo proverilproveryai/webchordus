@@ -51,7 +51,7 @@ export function setupWebSync(internal: InternalTransport, monitor: ReturnType<ty
   let error = '';
   let forwarding = false;
   let timer: number | undefined;
-  const trace = setupClockLog(get('clock-monitor'));
+  const trace = setupClockLog(get('midi-diagnostics'));
   const transport: TransportSource = { read: now => external ? clock.read(now) : internal.read(now) };
 
   const internalTitle = tempo.title + ' · Локальные доли 4/4';

@@ -58,11 +58,15 @@ Max публикует `webchordus.local` по mDNS через Wi-Fi или Ethe
 
 ## Подключить Web MIDI
 
+**iPadOS.** Основной MIDI-браузер — [Web MIDI Browser](https://apps.apple.com/us/app/web-midi-browser/id953846217). На реальном iPad пользователь подтвердил работу игровых модулей, USB MIDI с Elektron Digitakt, передачу нот по RTP-MIDI, внутреннюю и внешнюю MIDI-синхронизацию и Beat Indicator. Точность Clock не измерялась. Web MIDI Connect и MIDIWeb Browser остаются альтернативами для проверки.
+
+Для встроенного звука на iPhone и iPad подходит Safari. Запуск со значка Safari не добавляет MIDI. На Android начните с [короткой проверки Chrome и USB MIDI](docs/PLATFORM-TESTS.md). Нужны USB Host на устройстве и кабель данных. Android RTP-MIDI пока экспериментален. С ПК доступ свободный, поддержка экспериментальная. На Windows и macOS начните с Chrome, на Linux — с Chrome или Chromium.
+
 Откройте Pages по HTTPS или локальную сборку через localhost в браузере с Web MIDI. Нажмите значок MIDI DIN в шапке → **Подключить MIDI** и разрешите доступ. Выберите общий MIDI Output. Каналы и Out регулируются независимо. В «Маршрутизации» остаётся внутренний звук. По умолчанию Padboard использует канал 1, Chords — 2, Harp / Arp / Euclidean — 3.
 
 Для синхронизации с внешним инструментом включите **Send Clock** и **Send Transport** на нужном выходе. Start запускает с начала, Stop останавливает. **Panic** останавливает транспорт и снимает ноты. Для синхронизации от DAW выберите **MIDI Input → External**. Внешний Clock задаёт темп секвенсоров и эффектов. [Clock Thru](docs/USB-MIDI.md#external) передаёт синхронизацию на другой выход. При отсутствии Web MIDI можно играть со встроенным звуком.
 
-[USB, Network MIDI, проверка до запуска Bitwig и ограничения браузеров](docs/USB-MIDI.md) · [Чек-лист MacBook, iPad и iPhone](docs/USB-MIDI.md#ручная-приёмка)
+[Совместимость платформ и протокол испытаний](docs/PLAN-07.md) · [USB, Network MIDI, проверка до запуска Bitwig и ограничения браузеров](docs/USB-MIDI.md) · [Дополнительные проверки](docs/USB-MIDI.md#ручная-приёмка)
 
 ### Подготовить iPad или iPhone
 
