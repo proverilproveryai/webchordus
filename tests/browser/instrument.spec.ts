@@ -142,7 +142,10 @@ test('full screen uses the whole instrument and has a visible exit', async ({ pa
 
 test('compact landscape instrument switches modules without scrolling the page or releasing an upper chord', async ({ page }) => {
   await page.setViewportSize({ width: 568, height: 320 });
-  await page.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }));
+  await page.addInitScript(() => Object.defineProperties(document, {
+    fullscreenEnabled: { value: false },
+    webkitFullscreenEnabled: { value: false },
+  }));
   await open(page);
   await page.locator('.hold').click();
   await page.getByRole('button', { name: 'Dm', exact: true }).press('Space');
@@ -1334,10 +1337,13 @@ test('WebKit fullscreen fallback toggles and recovers after rejection', async ({
   });
   await open(page);
   const button = page.locator('#instrument-fullscreen');
-  await button.click();
-  await expect(page.locator('#fullscreen-notice')).toBeVisible();
+  const notice = page.locator('#fullscreen-notice');
+  // START made the first (rejected) request. The header button retries it.
+  await expect(notice).toBeVisible();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(notice).toBeHidden();
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'false');
 });
