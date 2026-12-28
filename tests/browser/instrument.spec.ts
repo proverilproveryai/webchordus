@@ -113,16 +113,13 @@ test('photographs and plays the four main surfaces', async ({ page, browserName 
 
 test('full screen uses the whole instrument and has a visible exit', async ({ page }) => {
   await page.goto('/');
-  await page.locator('#live-help summary').click();
-  const download = page.locator('#live-help li').first().getByRole('link');
-  await expect(download).toHaveAttribute('download', '');
-  await expect(download).toHaveAttribute('href', /downloads\/webchordus%20Wi-Fi\.amxd$/);
-  await expect(page.locator('#live-help input')).toHaveCount(0);
   const supported = await page.evaluate(() => Boolean(document.fullscreenEnabled));
   await page.locator('#enter-fullscreen').click();
   await expect(page.locator('#back-to-launcher')).toBeInViewport();
   await expect(page.locator('.visual button', { hasText: /На весь экран|Вынести проекцию/ })).toHaveCount(0);
   if (supported) {
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName)).toBe('HTML');
+    await page.locator('#instrument-fullscreen').click();
     await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
     await expect(page.locator('.instrument')).toBeVisible();
     await expect(page.locator('#instrument-fullscreen')).toBeInViewport();
@@ -213,15 +210,14 @@ test('iPhone and iPad launch from the Home Screen in landscape', async ({ browse
       await page.setViewportSize({ width: height, height: width });
       await page.goto('/');
       await expect(page.locator('#mobile-install')).toBeHidden();
-      await expect(page.locator('#mobile-rotate')).toBeVisible();
-      await expect(page.locator('#enter-fullscreen')).toBeHidden();
-      await page.setViewportSize({ width, height });
       await page.locator('#enter-fullscreen').tap();
+      await expect(page.locator('#mobile-rotate')).toBeVisible();
+      await page.setViewportSize({ width, height });
       await expect(page.locator('.instrument')).toBeVisible();
       await page.setViewportSize({ width: height, height: width });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
       await page.reload();
-      await expect(page.locator('#mobile-rotate')).toBeVisible();
+      await expect(page.locator('#enter-fullscreen')).toBeVisible();
       await expect(page.locator('.instrument')).toHaveCount(0);
       await page.setViewportSize({ width, height });
       await page.locator('#enter-fullscreen').tap();
@@ -1219,6 +1215,9 @@ test('iPad MIDI browser launches in tab, fits browser bars and handles a partial
     const page = await context.newPage();
     await page.addInitScript(() => {
       const events: number[][] = [];
+      Object.defineProperties(document, {
+        fullscreenEnabled: { value: false }, webkitFullscreenEnabled: { value: false },
+      });
       const port = { id: 'ipad', name: 'Tablet', send(data: number[]) {
         if (arguments.length > 1) throw Error('Immediate only');
         events.push(data);
@@ -1436,29 +1435,45 @@ test('MIDI monitor and playable modules share mobile landscape', async ({ page }
   }
 });
 
-test('launcher fullscreen is optional and transfers state to the header', async ({ page }) => {
-  await page.goto('/');
-  const button = page.locator('#launcher-fullscreen');
-  await expect(button).toBeVisible();
-  if (await button.isEnabled()) {
-    await button.click();
-    await expect(button).toHaveAttribute('aria-pressed', 'true');
-    await page.locator('#enter-fullscreen').click();
-    await expect(page.locator('#instrument-fullscreen')).toHaveAttribute('aria-pressed', 'true');
-    await page.locator('#instrument-fullscreen').click();
-    await expect(page.locator('#instrument-fullscreen')).toHaveAttribute('aria-pressed', 'false');
-  }
+test('launcher poster animates only before START and works without MIDI or fullscreen', async ({ page }) => {
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'userAgent', { value: 'iPad' });
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: undefined });
     Object.defineProperties(document, {
       fullscreenEnabled: { value: false }, webkitFullscreenEnabled: { value: false },
     });
+    const draw = CanvasRenderingContext2D.prototype.fillRect;
+    (window as any).draws = 0;
+    CanvasRenderingContext2D.prototype.fillRect = function (...args) {
+      if (this.canvas.id === 'harmonic-grid') (window as any).draws++;
+      draw.apply(this, args);
+    };
   });
-  await page.reload();
-  await expect(button).toBeDisabled();
-  await page.locator('#enter-fullscreen').click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const count = () => page.evaluate(() => (window as any).draws as number);
+  const start = page.getByRole('button', { name: 'START', exact: true });
+  for (const [width, height] of [[1280,800],[810,1080],[667,375],[390,844]]) {
+    await page.setViewportSize({ width, height });
+    await expect(start).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1080, height: 810 });
+  await expect(page.locator('#poster-links a')).toHaveCount(2);
+  await page.waitForTimeout(150);
+  const still = await count();
+  expect(still).toBeGreaterThan(0);
+  await page.waitForTimeout(950);
+  expect(await count()).toBe(still);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.locator('#harmonic-grid').click();
+  await expect.poll(count).toBeGreaterThan(still + 30);
+  await start.click();
   await expect(page.locator('.key').first()).toBeVisible();
+  const stopped = await count();
+  await page.waitForTimeout(1050);
+  expect(await count()).toBe(stopped);
+  await page.locator('#back-to-launcher').click();
+  await expect.poll(count).toBeGreaterThan(stopped);
 });
 
 test('launcher denial respects user gesture and keeps windowed entry available', async ({ page }) => {
@@ -1471,10 +1486,8 @@ test('launcher denial respects user gesture and keeps windowed entry available',
     } });
   });
   await page.goto('/');
-  await page.locator('#launcher-fullscreen').click();
-  expect(await page.evaluate(() => (window as any).gesture)).toBe(true);
-  await expect(page.locator('#launcher-screen-status')).toContainText('отклонил');
   await page.locator('#enter-fullscreen').click();
+  expect(await page.evaluate(() => (window as any).gesture)).toBe(true);
   await expect(page.locator('.key').first()).toBeVisible();
 });
 

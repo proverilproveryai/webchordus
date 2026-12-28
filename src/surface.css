@@ -656,7 +656,6 @@ button.primary:enabled, #live-pair:enabled {
 [data-production] #entry p { max-inline-size: 55ch; }
 [data-production] #entry :is(button, summary, a) { min-height: 44px; padding-block: 9px; }
 [data-production] #entry a { display: inline-flex; align-items: center; }
-[data-production] #launcher-fullscreen { padding-inline: 12px; }
 [data-production] .masthead { grid-template-columns: minmax(0, 1fr) auto auto; }
 [data-production] .instrument:is([data-awaiting-live], [data-awaiting-vst3]) {
   grid-template: 'pair' auto / minmax(0, 1fr);
@@ -1717,4 +1716,59 @@ button.primary:enabled, #live-pair:enabled {
 @media (max-height: 530px) {
   [data-web-pads] #internal-transport #transport-tempo { inline-size: 39px; block-size: 39px; }
   [data-web-pads] #transport-tempo::after { font-size: 9px; }
+}
+#entry.poster {
+  width: min(100%, 100rem);
+  padding: 5vw;
+  grid-template-columns: 43fr 50fr;
+  grid-template-areas: "title art" "intro art" "start art" "hint art" "links art";
+  gap: clamp(14px, 3.2vh, 42px) 5vw;
+  align-items: center;
+}
+#entry.poster h1 { grid-area: title; font-size: min(6.6vw, 106px); letter-spacing: -.055em; }
+#harmonic-grid {
+  grid-area: art;
+  width: min(100%, 84dvh);
+  min-width: 0;
+  justify-self: center;
+  aspect-ratio: 1;
+  touch-action: none;
+  cursor: crosshair;
+}
+#entry.poster #pages-welcome {
+  grid-area: intro;
+  max-width: 32ch;
+  font-size: clamp(16px, 1.8vw, 28px);
+  letter-spacing: -.025em;
+  line-height: 1.27;
+}
+#entry.poster #enter-fullscreen {
+  grid-area: start;
+  padding: .36em 1em;
+  font: inherit;
+  font-weight: 850;
+  font-size: clamp(30px, 4vw, 68px);
+  letter-spacing: -.018em;
+  line-height: 1;
+}
+#ipad-browser { grid-area: hint; font-size: clamp(13px, 1.22vw, 19px); line-height: 1.4; }
+#poster-links { grid-area: links; display: flex; gap: 1.4em; font-weight: 700; font-size: clamp(15px, 1.35vw, 22px); }
+#poster-links a { text-underline-offset: .22em; }
+#entry.poster #mobile-rotate { grid-area: start; padding: 0; border: 0; }
+@media (orientation: portrait) {
+  #entry.poster {
+    padding: 4dvh 8vw;
+    grid-template-columns: 1fr;
+    grid-template-areas: "title" "art" "intro" "start" "hint" "links";
+    gap: 2dvh;
+  }
+  #entry.poster h1 { font-size: min(14vw, 10dvh); }
+  #harmonic-grid { width: min(100%, 40dvh); }
+  #entry.poster #pages-welcome { max-width: 46ch; font-size: clamp(16px, 2.7vw, 24px); }
+  #entry.poster #enter-fullscreen { font-size: clamp(32px, 6vw, 64px); }
+  #ipad-browser, #poster-links { font-size: clamp(14px, 2.1vw, 21px); }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  #entry.poster { padding-block: 3vh; row-gap: 2vh; }
+  #entry.poster #pages-welcome { font-size: 14px; }
 }

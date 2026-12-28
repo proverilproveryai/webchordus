@@ -1,4 +1,5 @@
 import './surface.css';
+import { mountGrid } from './harmonic-grid.ts';
 import './visuals/font.ts';
 import { mountInstrument } from './instrument-ui.ts';
 import { isLivePage } from './live-network.ts';
@@ -187,23 +188,19 @@ function screenApi() {
   }
 }
 
-const launcherScreen = document.querySelector<HTMLButtonElement>('#launcher-fullscreen')!;
-const launcherStatus = document.querySelector<HTMLElement>('#launcher-screen-status')!;
 function syncFullscreen(): void {
   const active = Boolean(activeScreen());
   const unavailable = !screenApi();
   const reason = 'Полный экран недоступен. Можно играть в обычном окне.';
-  for (const button of [launcherScreen, fullscreen]) {
-    if (!button) continue;
-    button.hidden = embedded || standalone || (!pages && (button === launcherScreen || (!active && unavailable)));
+  if (fullscreen) {
+    const button = fullscreen;
+    button.hidden = embedded || standalone || (!pages && !active && unavailable);
     button.disabled = pages && unavailable;
     button.title = button.disabled ? reason : '';
     button.textContent = active ? 'Свернуть' : 'На весь экран';
     button.setAttribute('aria-label', button.textContent);
     button.setAttribute('aria-pressed', String(active));
   }
-  launcherStatus.hidden = launcherScreen.hidden || !unavailable;
-  launcherStatus.textContent = unavailable ? reason : '';
   const info = document.getElementById('fullscreen-info');
   if (info) info.textContent = standalone ? 'Полный экран · PWA' : unavailable ? reason :
     (active ? 'Полный экран включён' : 'Полный экран доступен');
@@ -212,11 +209,6 @@ function syncFullscreen(): void {
 let noticeTimer = 0;
 function fullscreenError() {
   syncFullscreen();
-  if (pages && !entry.hidden) {
-    launcherStatus.textContent = 'Браузер отклонил запрос. Можно играть в обычном окне.';
-    launcherStatus.hidden = false;
-    return;
-  }
   const notice = application?.querySelector<HTMLElement>('#fullscreen-notice');
   if (!notice) return;
   notice.hidden = false;
@@ -236,7 +228,14 @@ async function requestFullscreen(): Promise<void> {
   } catch { fullscreenError(); }
 }
 
+let stopGrid: (() => void) | undefined;
+function startGrid() {
+  if (pages && !stopGrid) stopGrid = mountGrid(entry.querySelector('canvas')!);
+}
+
 function showInstrument(): void {
+  stopGrid?.();
+  stopGrid = undefined;
   root.dataset.playing = '';
   if (!application) {
     application = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
@@ -271,6 +270,7 @@ function hideInstrument(): void {
   if (application) application.hidden = true;
   delete root.dataset.playing;
   entry.hidden = false;
+  startGrid();
 }
 
 function leaveInstrument(): void {
@@ -289,9 +289,9 @@ function syncMobileLaunch(): void {
   const needsInstall = needsInstallation();
   const canPlay = !needsInstall && orientationReady;
   root.toggleAttribute('data-vst3-rotate', rotateVst);
-  enter.hidden = !canPlay;
+  enter.hidden = !canPlay && (!pages || wantsInstrument);
   installGuide.hidden = !needsInstall || rotateVst;
-  rotateGuide.hidden = orientationReady || (needsInstall && !rotateVst);
+  rotateGuide.hidden = (pages && !wantsInstrument) || orientationReady || (needsInstall && !rotateVst);
   if (canPlay && wantsInstrument) {
     showInstrument();
   } else if (!canPlay) {
@@ -311,22 +311,24 @@ if (pages && !standalone) {
   fit();
   window.visualViewport?.addEventListener('resize', fit);
   window.addEventListener('resize', fit);
-  launcherScreen.addEventListener('click', requestFullscreen);
   window.addEventListener('pageshow', syncFullscreen);
 }
 syncFullscreen();
 
-if (!live && !vst3) {
-  document.querySelector<HTMLElement>('#pages-welcome')!.hidden = false;
-  document.querySelector<HTMLElement>('#live-help')!.hidden = false;
+if (pages) {
+  entry.classList.add('poster');
+  for (const id of ['pages-welcome', 'harmonic-grid', 'ipad-browser', 'poster-links']) {
+    document.getElementById(id)!.hidden = false;
+  }
+  enter.textContent = 'START';
+  startGrid();
 }
-
-enter.textContent = standalone && !live && !vst3 ? 'Играть автономно' : 'Открыть инструмент';
 enter.addEventListener('click', () => {
-  if (needsInstallation() || !orientationAllowed()) return;
+  if (needsInstallation() || (!pages && !orientationAllowed())) return;
   wantsInstrument = true;
-  if (!pages && !activeScreen()) void requestFullscreen();
-  showInstrument();
+  if (!activeScreen()) void requestFullscreen();
+  if (orientationAllowed()) showInstrument();
+  else syncMobileLaunch();
 });
 for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, syncFullscreen);
 for (const name of ['fullscreenerror', 'webkitfullscreenerror']) document.addEventListener(name, fullscreenError);

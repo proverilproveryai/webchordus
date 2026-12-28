@@ -14,13 +14,14 @@
 <body>
   <main class="entry" id="entry">
     <h1>webchordus</h1>
-    <div class="welcome-copy" id="pages-welcome" hidden>
-      <p>Играйте аккорды и арфу со встроенным звуком. Для ритмических партий доступны арпеджиатор и евклидов секвенсор Euclidean.</p>
-      <p>На iPhone и iPad играйте в альбомной ориентации. В Safari можно добавить страницу на экран «Домой» для запуска со значка.</p>
-    </div>
+    <canvas id="harmonic-grid" width="8" height="8" aria-hidden="true" hidden></canvas>
+    <p id="pages-welcome" hidden>Играйте аккорды и перебирайте струны арфы. Добавляйте ритм с помощью арпеджиатора и евклидова секвенсора.</p>
     <button type="button" class="primary" id="enter-fullscreen">Открыть инструмент</button>
-    <button type="button" id="launcher-fullscreen" hidden>На весь экран</button>
-    <p id="launcher-screen-status" role="status" hidden></p>
+    <p id="ipad-browser" hidden>На iPad — Safari для встроенного звука,<br> Web MIDI Browser для внешнего MIDI.</p>
+    <nav id="poster-links" hidden>
+      <a href="https://github.com/proverilproveryai/webchordus">GitHub</a>
+      <a href="https://t.me/proveril_proveryai">Telegram</a>
+    </nav>
     <section class="mobile-gate" id="mobile-install" aria-labelledby="mobile-install-title" hidden>
       <h2 id="mobile-install-title" tabindex="-1">Откройте webchordus со значка</h2>
       <ol>
@@ -33,15 +34,6 @@
       <h2 id="mobile-rotate-title" tabindex="-1">Поверните устройство горизонтально</h2>
       <p>Если экран не поворачивается, отключите блокировку ориентации в Пункте управления.</p>
     </section>
-    <details id="live-help" hidden>
-      <summary>Подключение к Ableton Live по Wi-Fi</summary>
-      <ol>
-        <li><a href="%BASE_URL%downloads/webchordus%20Wi-Fi.amxd" download>Скачать webchordus Wi-Fi.amxd</a>.</li>
-        <li>Добавьте файл на MIDI-дорожку перед инструментом.</li>
-        <li>Выберите <strong>Chords / Server</strong> и нажмите <strong>Start</strong>.</li>
-        <li>Откройте <a href="http://webchordus.local:8765/">webchordus.local:8765</a> на устройстве в той же сети. Если имя не открывается, используйте IP-адрес из Max. На iPhone или iPad добавьте локальную страницу на экран «Домой» и запустите её со значка. Для игры поверните устройство горизонтально.</li>
-      </ol>
-    </details>
   </main>
   <div id="module-menu-layer"></div>
 
