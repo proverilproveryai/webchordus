@@ -249,11 +249,6 @@ function mountChords(
   host.replaceChildren(template.content.cloneNode(true));
   const chords = host.querySelector<HTMLElement>('.chords')!;
   const matrix = chords.querySelector<HTMLElement>('.matrix')!;
-  if (host.closest('[data-vst3]')) {
-    for (const type of ['selectstart', 'contextmenu']) {
-      chords.addEventListener(type, event => event.preventDefault());
-    }
-  }
   const harmony = host.querySelector<HTMLOutputElement>('.harmony')!;
   const sounding = host.querySelector<HTMLOutputElement>('.chord-notes')!;
   const hold = host.querySelector<HTMLButtonElement>('.hold')!;

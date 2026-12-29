@@ -1031,7 +1031,7 @@ test('Padboard releases multiple touches, chord voices and retrigger on Stop', a
   test.skip(browserName !== 'chromium');
   await connectMidi(page);
   await page.locator('#padboard-channel').selectOption('10');
-  await page.locator('#vst3-pads-view').click();
+  await page.locator('#instrument-pads-view').click();
   const bytes = () => page.evaluate(() => (window as Window & { packets: number[][] }).packets);
   const point = async (position: number, id: number) => {
     const box = (await page.locator('[data-pad="' + position + '"]').boundingBox())!;
@@ -1119,7 +1119,7 @@ test('MIDI Master routes, hot plug, Panic and clock under musical load', async (
   await euclidean(page);
   await page.locator('.pulse .arp-toggle').click();
   await expect(page.locator('.pulse')).toHaveAttribute('data-step', /^\d+$/);
-  await page.locator('#vst3-pads-view').click();
+  await page.locator('#instrument-pads-view').click();
   await page.locator('#padboard-retrigger-toggle').click();
   await page.locator('[data-pad="56"]').hover();
   await page.mouse.down();
@@ -1132,7 +1132,7 @@ test('MIDI Master routes, hot plug, Panic and clock under musical load', async (
   const gaps = ticks.slice(1).map((t, i) => t.time - ticks[i].time);
   expect(Math.min(...gaps)).toBeGreaterThan(0);
   console.log('Clock timestamps under load', ticks.length, 'max gap ms', Math.max(...gaps));
-  await page.locator('#vst3-score-view').click();
+  await page.locator('#instrument-score-view').click();
   await page.locator('#tab-midi').click();
   await page.locator('#transport-toggle').click();
   await page.evaluate(() => (window as any).plug('A', 'disconnected'));
@@ -1284,9 +1284,9 @@ test('numeric MIDI IDs route three parts, note formats, clear, filter and errors
   await page.locator('.string').first().press('Space');
   await page.locator('.key').first().press('Space');
   await page.locator('#transport-toggle').click();
-  await page.locator('#vst3-pads-view').click();
+  await page.locator('#instrument-pads-view').click();
   await page.locator('[data-pad="56"]').click();
-  await page.locator('#vst3-score-view').click();
+  await page.locator('#instrument-score-view').click();
   await expect(page.locator('#web-outputs')).toBeVisible();
   const calls = await page.evaluate(() => (window as any).calls as any[][]);
   for (const ch of [0,1,2]) {
@@ -1432,12 +1432,12 @@ test('MIDI monitor and playable modules share mobile landscape', async ({ page }
     await page.locator('.key').first().press('Space');
     await expect(page.locator('#midi-monitor textarea')).toHaveValue(/Chords/);
     await expect(page.locator('#lower-window')).toBeInViewport({ ratio: .99 });
-    await page.locator('#vst3-pads-view').click();
+    await page.locator('#instrument-pads-view').click();
     await page.locator('[data-pad="56"]').click();
     await expect(page.locator('#midi-monitor textarea')).toHaveValue(/Padboard drum/);
     await expect(page.locator('#web-outputs')).toBeInViewport();
     expect(await page.locator('#web-outputs').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await page.locator('#vst3-score-view').click();
+    await page.locator('#instrument-score-view').click();
     await expect(page.locator('#lower-window')).toBeInViewport();
     await page.locator('#tab-routing').click();
     await expect(page.locator('#web-outputs')).toBeHidden();
@@ -1738,7 +1738,7 @@ test('External Clock drives Arp, Euclidean and Retrigger and stops on loss', asy
   await euclidean(page);
   await page.locator('.pulse .arp-toggle').click();
   await expect(page.locator('#midi-monitor textarea')).toHaveValue(/OUT .*Euclidean/);
-  await page.locator('#vst3-pads-view').click();
+  await page.locator('#instrument-pads-view').click();
   await page.locator('#padboard-retrigger-toggle').click();
   await page.locator('[data-pad="56"]').hover();
   await page.mouse.down();
@@ -1871,4 +1871,73 @@ test('External tap estimates tempo without transport and yields to idle Clock', 
   await expect(dial).toBeEnabled();
   await dial.press('Enter');
   await expect(dial).toHaveAttribute('data-bpm', '1/3');
+});
+
+test('playing surfaces protect long presses while diagnostic text remains selectable', async ({ page }) => {
+  await open(page);
+  const defaults = (selector: string) => page.locator(selector).first().evaluate(element =>
+    ['selectstart', 'contextmenu'].map(type =>
+      element.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))));
+  for (const selector of ['.chords', '.matrix', '.key span', '.harmony', '.hold', '.sharp',
+    '.harp', '.padboard-grid', '.padboard-retrigger', '.bend-wheel', '#transport-tempo']) {
+    expect(await defaults(selector), selector).toEqual([false, false]);
+  }
+  for (const selector of ['.chords', '.padboard-grid', '.harp']) {
+    const target = page.locator(selector).first();
+    await expect(target).toHaveCSS('touch-action', 'none');
+    expect(await target.evaluate(e => getComputedStyle(e).userSelect || getComputedStyle(e).webkitUserSelect)).toBe('none');
+  }
+  await page.locator('#tab-midi').click();
+  await page.locator('#midi-diagnostics summary').click();
+  for (const selector of ['#midi-diagnostics summary', '#midi-diagnostics textarea', '#transport-bpm']) {
+    expect(await defaults(selector)).toEqual([true, true]);
+  }
+  expect(await page.locator('#midi-diagnostics summary').evaluate(e => {
+    const selection = getSelection()!;
+    selection.selectAllChildren(e);
+    return selection.toString().length;
+  })).toBeGreaterThan(0);
+});
+
+test('local chord and harp release on window blur without a MIDI output', async ({ page }) => {
+  await open(page);
+  for (const selector of ['.key', '.string']) {
+    const target = page.locator(selector).first();
+    await target.hover();
+    await page.mouse.down();
+    await expect(page.locator(selector + '.active')).not.toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(page.locator(selector + '.active')).toHaveCount(0);
+    await page.mouse.up();
+  }
+});
+
+test('interrupted chord gestures balance MIDI notes and allow immediate replay', async ({ page }) => {
+  await connectMidi(page);
+  const key = page.locator('.key').first();
+  await page.evaluate(() => document.addEventListener('pointerdown', e => {
+    document.body.dataset.pointer = String(e.pointerId);
+  }, true));
+  for (const end of ['pointercancel', 'lostpointercapture', 'outside', 'pagehide']) {
+    await key.hover();
+    await page.mouse.down();
+    await expect(key).toHaveClass(/active/);
+    // Flush pending pointer capture before explicitly releasing it in WebKit.
+    await page.mouse.move(2, 2);
+    await key.evaluate((e, end) => {
+      const pointerId = Number(document.body.dataset.pointer);
+      if (end === 'lostpointercapture') e.releasePointerCapture(pointerId);
+      if (end === 'pointercancel') e.dispatchEvent(new PointerEvent(end, { pointerId, bubbles: true }));
+      if (end === 'pagehide') window.dispatchEvent(new Event(end));
+    }, end);
+    await page.mouse.move(1, 1);
+    if (end !== 'outside') await expect(key, end).not.toHaveClass(/active/);
+    await page.mouse.up();
+    await expect(key).not.toHaveClass(/active/);
+    const packets = await page.evaluate(() => (window as Window & { packets: number[][] }).packets.splice(0));
+    const notes = (kind: number) => packets.filter(m => (m[0] & 240) === kind)
+      .map(m => [m[0] & 15, m[1]].join('-')).sort();
+    expect(notes(144).length).toBeGreaterThan(0);
+    expect(notes(128)).toEqual(notes(144));
+  }
 });

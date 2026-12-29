@@ -22,7 +22,7 @@ export async function compareModules(page: Page, version: string, device: string
   await page.locator('#lower-window .module-choice').click();
   await page.locator('#lower-module-options [data-kind="pulse"]').click();
   await shot('euclidean');
-  await page.locator('#vst3-pads-view').click();
+  await page.locator('#instrument-pads-view').click();
   await expect(page.locator('#lower-window')).toBeHidden();
   await expect(page.locator('.padboard-pad:visible')).toHaveCount(64);
   await page.locator('#padboard-retrigger-toggle').click();
@@ -36,6 +36,6 @@ export async function compareModules(page: Page, version: string, device: string
     expect(rect.bottom).toBeLessThanOrEqual(page.viewportSize()!.height + 1);
     expect(rect.width).toBeGreaterThan(20);
   }
-  await page.locator('#vst3-score-view').click();
+  await page.locator('#instrument-score-view').click();
   await expect(page.locator('#lower-window')).toBeVisible();
 }

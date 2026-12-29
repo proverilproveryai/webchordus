@@ -16,8 +16,6 @@
     "test": "node --test tests/*.test.ts",
     "preview": "vite preview --host 0.0.0.0",
     "build:max": "npm run build && node scripts/build-max.mjs",
-    "build:vst3:probe": "node scripts/vst3.mjs probe",
-    "test:vst3:probe": "node scripts/vst3.mjs probe-test",
     "build:pages": "npm run build:max && node scripts/build-pages.mjs",
     "predev:lab": "npm run build:audio",
     "dev:lab": "vite --config vite.lab.config.ts --configLoader native --host 0.0.0.0",
@@ -25,14 +23,7 @@
     "build:lab": "tsc -p lab/tsconfig.json && vite build --config vite.lab.config.ts --configLoader native",
     "preview:lab": "vite preview --config vite.lab.config.ts --configLoader native --host 127.0.0.1 --port 4174 --strictPort",
     "test:lab": "playwright test --config playwright.lab.config.ts",
-    "test:instrument": "playwright test --config playwright.instrument.config.ts",
-    "build:vst3": "node scripts/vst3.mjs build",
-    "build:vst3:win": "node scripts/vst3.mjs win",
-    "build:vst3:mac": "node scripts/vst3.mjs mac",
-    "test:vst3": "node scripts/vst3.mjs test",
-    "build:vst3:faust": "node scripts/vst3.mjs faust",
-    "test:vst3:web": "playwright test --config playwright.vst3.config.ts",
-    "preview:vst3:web": "node scripts/vst3.mjs preview"
+    "test:instrument": "playwright test --config playwright.instrument.config.ts"
   },
   "devDependencies": {
     "@grame/faustwasm": "0.18.5",

@@ -3,23 +3,17 @@ import { mountGrid } from './harmonic-grid.ts';
 import './visuals/font.ts';
 import { mountInstrument } from './instrument-ui.ts';
 import { isLivePage } from './live-network.ts';
-import { isVst3Editor, isVst3Page } from './vst3-network.ts';
 import { mountPerformanceVisual } from './visuals/performance-visual.ts';
-import type { PerformanceEvent } from './performance-events.ts';
-import { staffAtlas } from './visuals/graphics/scenes/staff-atlas.ts';
 import { performanceAtlas } from './visuals/graphics/scenes/performance-atlas.ts';
 
 const live = isLivePage();
-const vst3 = isVst3Page();
-const embedded = isVst3Editor();
 const standalone = matchMedia('(display-mode: standalone)').matches ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
 const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const mobile = appleMobile || /Android/.test(navigator.userAgent);
-const mobileVst = vst3 && !embedded && (mobile || matchMedia('(pointer: coarse)').matches);
 const landscape = matchMedia('(orientation: landscape)');
-const orientationAllowed = () => embedded || !(mobile || mobileVst) || landscape.matches;
+const orientationAllowed = () => !mobile || landscape.matches;
 const installGuide = document.querySelector<HTMLElement>('#mobile-install')!;
 const rotateGuide = document.querySelector<HTMLElement>('#mobile-rotate')!;
 const entry = document.querySelector<HTMLElement>('#entry')!;
@@ -29,7 +23,7 @@ const root = document.documentElement;
 let application: HTMLElement | undefined;
 let instrument: ReturnType<typeof mountInstrument> | undefined;
 let fullscreen: HTMLButtonElement | undefined;
-let wantsInstrument = embedded || ((live || vst3) && standalone);
+let wantsInstrument = live && standalone;
 
 function layoutEditors(instrument: HTMLElement): HTMLElement {
   const tabs = instrument.querySelector('.sections')!;
@@ -50,26 +44,15 @@ function layoutEditors(instrument: HTMLElement): HTMLElement {
   chords.before(heading);
   chords.after(pane);
 
-  if (vst3) {
-    const visualHeading = document.createElement('h2');
-    visualHeading.id = 'visual-heading';
-    visualHeading.textContent = 'Визуализация';
-    visual.setAttribute('aria-labelledby', visualHeading.id);
-    tabs.remove();
-    chords.before(visualHeading);
-    layoutVst3Controls(instrument);
-    return visual;
-  }
-
   if (!live) {
-    const template = document.querySelector<HTMLTemplateElement>('#vst3-controls-template')!;
+    const template = document.querySelector<HTMLTemplateElement>('#instrument-controls-template')!;
     const controls = template.content.cloneNode(true) as DocumentFragment;
     instrument.dataset.webPads = '';
     const title = instrument.querySelector('h1')!;
     const wordmark = document.createElement('span');
     wordmark.textContent = title.textContent;
     title.replaceChildren(wordmark);
-    instrument.querySelector('.screen-actions')!.prepend(controls.querySelector('.vst3-views')!);
+    instrument.querySelector('.screen-actions')!.prepend(controls.querySelector('.instrument-views')!);
     instrument.append(controls.querySelector('#padboard')!);
     const bend = document.createElement('div');
     bend.className = 'bend-wheel';
@@ -92,82 +75,6 @@ function layoutEditors(instrument: HTMLElement): HTMLElement {
   chords.before(tabs);
   instrument.querySelector('#fx-channel')!.closest('label')!.remove();
   return visual;
-}
-
-function layoutVst3Controls(instrument: HTMLElement): void {
-  instrument.dataset.vst3 = '';
-  instrument.toggleAttribute('data-vst3-external', !embedded);
-  const template = document.querySelector<HTMLTemplateElement>('#vst3-controls-template')!;
-  const fragment = template.content.cloneNode(true) as DocumentFragment;
-  const header = fragment.querySelector('.vst3-header-controls')!;
-  const settings = fragment.querySelector('dialog')!;
-  const padboard = fragment.querySelector('#padboard')!;
-  const scales = instrument.querySelector('.scale-controls')!;
-  scales.prepend(scales.querySelector('#scale-mode')!);
-  header.querySelector('.vst3-views')!.before(scales);
-  const screenActions = instrument.querySelector('.screen-actions')!;
-  header.querySelector('.vst3-utilities')!.prepend(screenActions.querySelector('#instrument-fullscreen')!);
-  screenActions.replaceWith(header);
-
-  const routing = instrument.querySelector<HTMLElement>('#panel-routing')!;
-  routing.removeAttribute('role');
-  routing.removeAttribute('aria-labelledby');
-  routing.querySelector('.routing-header')!.remove();
-  routing.querySelector('.signal-routes')!.prepend(settings.querySelector('#padboard-route')!);
-  routing.hidden = false;
-  settings.append(routing);
-  instrument.append(settings, padboard);
-}
-
-function mountAtlasControls(application: HTMLElement, visual: HTMLElement) {
-  const panel = visual.parentElement!;
-  const compact = document.createElement('button');
-  compact.type = 'button';
-  compact.className = 'vst3-atlas-compact';
-  compact.setAttribute('aria-label', 'Открыть Atlas');
-  compact.setAttribute('aria-describedby', 'vst3-atlas-chord vst3-atlas-clock');
-  compact.setAttribute('aria-haspopup', 'dialog');
-  compact.setAttribute('aria-controls', 'vst3-atlas');
-  compact.dataset.vst3Gameplay = '';
-  compact.innerHTML = '<strong id="vst3-atlas-chord" class="vst3-atlas-chord">C</strong>' +
-    '<span id="vst3-atlas-clock" class="vst3-atlas-clock"></span><span>Atlas</span>';
-  const chord = compact.querySelector<HTMLElement>('.vst3-atlas-chord')!;
-  const clock = compact.querySelector<HTMLElement>('.vst3-atlas-clock')!;
-  const dialog = document.createElement('dialog');
-  dialog.id = 'vst3-atlas';
-  dialog.setAttribute('aria-labelledby', 'vst3-atlas-heading');
-  dialog.innerHTML = `<header class="vst3-settings-header">
-    <h2 id="vst3-atlas-heading">Визуализация</h2>
-    <form method="dialog"><button type="submit" autofocus>Закрыть</button></form>
-  </header><div class="vst3-atlas-content"></div>`;
-  application.append(compact, dialog);
-  const compactLayout = matchMedia('(max-width: 599px), (orientation: landscape) and (max-height: 540px)');
-  application.toggleAttribute('data-compact-atlas', compactLayout.matches);
-  const clockLabels = { stopped: 'Стоп', playing: 'Ход', waiting: 'Ожидание', lost: 'Связь потеряна' };
-  compact.addEventListener('click', () => {
-    if (dialog.open) return;
-    dialog.querySelector('.vst3-atlas-content')!.append(visual);
-    dialog.showModal();
-  });
-  dialog.addEventListener('close', () => {
-    panel.append(visual);
-    if (!application.hidden && !compact.inert && compactLayout.matches && !application.hasAttribute('data-padboard')) {
-      compact.focus();
-    }
-  });
-  compactLayout.addEventListener('change', () => {
-    application.toggleAttribute('data-compact-atlas', compactLayout.matches);
-    if (!compactLayout.matches && dialog.open) dialog.close();
-  });
-  return (event: PerformanceEvent) => {
-    if (event.type === 'chord') chord.textContent = event.harmony.label;
-    if (event.type === 'transport') {
-      const snapshot = event.snapshot;
-      clock.textContent = 'bpm' in snapshot
-        ? `${Number(snapshot.bpm.toFixed(1))} BPM · ${clockLabels[snapshot.state]}`
-        : clockLabels[snapshot.state];
-    }
-  };
 }
 
 const webkit = document as Document & {
@@ -194,7 +101,7 @@ function syncFullscreen(): void {
   const reason = 'Полный экран недоступен. Можно играть в обычном окне.';
   if (fullscreen) {
     const button = fullscreen;
-    button.hidden = embedded || standalone || (!pages && !active && unavailable);
+    button.hidden = standalone || (!pages && !active && unavailable);
     button.disabled = pages && unavailable;
     button.title = button.disabled ? reason : '';
     button.textContent = active ? 'Свернуть' : 'На весь экран';
@@ -218,7 +125,7 @@ function fullscreenError() {
 
 async function requestFullscreen(): Promise<void> {
   const api = screenApi();
-  if (!api || standalone || embedded) { syncFullscreen(); return; }
+  if (!api || standalone) { syncFullscreen(); return; }
   try {
     const notice = application?.querySelector<HTMLElement>('#fullscreen-notice');
     if (notice) notice.hidden = true;
@@ -246,12 +153,8 @@ function showInstrument(): void {
     application.dataset.enter = '';
     document.body.append(application);
     const visual = layoutEditors(application);
-    const observeVisual = mountPerformanceVisual(visual, vst3 ? staffAtlas : performanceAtlas);
-    const observeCompact = vst3 && !embedded ? mountAtlasControls(application, visual) : undefined;
-    instrument = mountInstrument(false, event => {
-      observeVisual(event);
-      observeCompact?.(event);
-    });
+    const observeVisual = mountPerformanceVisual(visual, performanceAtlas);
+    instrument = mountInstrument(false, observeVisual);
     application.querySelector<HTMLButtonElement>('#back-to-launcher')?.addEventListener('click', leaveInstrument);
     fullscreen = application.querySelector<HTMLButtonElement>('#instrument-fullscreen')!;
     fullscreen.addEventListener('click', requestFullscreen);
@@ -284,24 +187,22 @@ function leaveInstrument(): void {
   if (activeScreen()) void requestFullscreen();
 }
 
-const pages = !live && !vst3;
-const needsInstallation = () => !pages && !embedded && appleMobile && !standalone;
+const pages = !live;
+const needsInstallation = () => !pages && appleMobile && !standalone;
 
 function syncMobileLaunch(): void {
   const orientationReady = orientationAllowed();
-  const rotateVst = mobileVst && !orientationReady;
   const needsInstall = needsInstallation();
   const canPlay = !needsInstall && orientationReady;
-  root.toggleAttribute('data-vst3-rotate', rotateVst);
   enter.hidden = !canPlay && (!pages || wantsInstrument);
-  installGuide.hidden = !needsInstall || rotateVst;
-  rotateGuide.hidden = (pages && !wantsInstrument) || orientationReady || (needsInstall && !rotateVst);
+  installGuide.hidden = !needsInstall;
+  rotateGuide.hidden = (pages && !wantsInstrument) || orientationReady || needsInstall;
   if (canPlay && wantsInstrument) {
     showInstrument();
   } else if (!canPlay) {
     const wasPlaying = Boolean(application && !application.hidden);
     hideInstrument();
-    if (wasPlaying || rotateVst) rotateGuide.querySelector('h2')!.focus({ preventScroll: true });
+    if (wasPlaying) rotateGuide.querySelector('h2')!.focus({ preventScroll: true });
   }
 }
 
@@ -337,7 +238,7 @@ enter.addEventListener('click', () => {
 });
 for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, syncFullscreen);
 for (const name of ['fullscreenerror', 'webkitfullscreenerror']) document.addEventListener(name, fullscreenError);
-if (mobile || mobileVst) {
+if (mobile) {
   root.dataset.mobile = '';
   document.querySelector('#mobile-install-address')!.textContent = new URL('./', location.href).href;
   landscape.addEventListener('change', syncMobileLaunch);

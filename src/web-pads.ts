@@ -3,7 +3,6 @@ import type { MidiOutput } from './midi.ts';
 import { defaultRetrigger, type PadAction, type RetriggerSettings } from './padboard.ts';
 import type { TransportSnapshot, TransportSource } from './transport.ts';
 
-// Same divisions, bar masks and velocity hash as vst3/retrigger.hpp.
 // Standalone transport counts quarter notes in 4/4.
 const divisions = [1, .5, .25, .125, .0625, 1 / 3, 1 / 6];
 const patterns = [[0, 3, 6, 8, 11, 14], [0, 4, 8, 10, 12, 13, 14, 15], [0, 2, 3, 8, 11, 13, 15]];

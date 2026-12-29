@@ -47,11 +47,11 @@ export function mountPadboard(
   const panel = application.querySelector<HTMLElement>('#padboard')!;
   const grid = panel.querySelector<HTMLElement>('.padboard-grid')!;
   const views = [
-    application.querySelector<HTMLButtonElement>('#vst3-score-view')!,
-    application.querySelector<HTMLButtonElement>('#vst3-pads-view')!,
+    application.querySelector<HTMLButtonElement>('#instrument-score-view')!,
+    application.querySelector<HTMLButtonElement>('#instrument-pads-view')!,
   ];
   const score = application.querySelectorAll<HTMLElement>(
-    '#chords-heading, #visual-heading, .sections, #panel-chords, .editor-pane, #lower-window',
+    '#chords-heading, .sections, #panel-chords, .editor-pane, #lower-window',
   );
   const layoutControls = panel.querySelector<HTMLElement>('.padboard-layout')!;
   const layoutButtons = layoutControls.querySelectorAll<HTMLButtonElement>('[data-pad-layout]');
@@ -425,13 +425,6 @@ export function mountPadboard(
 
   return {
     release,
-    setRetrigger(next: RetriggerSettings = defaultRetrigger) {
-      if (settingsTimer !== undefined ||
-          (settings.enabled === next.enabled && settings.rhythm === next.rhythm &&
-           settings.velocity === next.velocity && settings.depth === next.depth && settings.seed === next.seed)) return;
-      settings = next;
-      showRetrigger();
-    },
     setScale(root: number, next: ScaleMode) {
       if (mode === 'chord') release();
       tonic = root;

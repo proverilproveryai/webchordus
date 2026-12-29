@@ -3,7 +3,6 @@ import { Synth } from './audio.ts';
 import { mountSoundSettings } from './sound-settings.ts';
 import { setupMidiPanel } from './midi-panel.ts';
 import { isLivePage } from './live-network.ts';
-import { isVst3Page, setupVst3Network } from './vst3-network.ts';
 import type { LiveSessionChanged } from './live-session.ts';
 import { mountPlayingWindow } from './performance-ui.ts';
 import { setupChoiceMenu } from './module-picker.ts';
@@ -49,7 +48,18 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   const audioButton = element<HTMLButtonElement>('audio');
   const application = audioButton.closest<HTMLElement>('.instrument')!;
   const live = isLivePage();
-  const vst3 = isVst3Page();
+  if (application.hasAttribute('data-web-pads')) {
+    const surface = '.chords, .harp, .padboard-grid, .padboard-retrigger, .harp-arp, ' +
+      '.pulse, .bend-wheel, .module-toolbar .knob, #transport-tempo, .fx-hold';
+    for (const type of ['selectstart', 'contextmenu']) {
+      application.addEventListener(type, event => {
+        const target = event.target instanceof Element ? event.target : (event.target as Node).parentElement;
+        if (target?.closest(surface) && !target.closest('select, textarea, input:not([type="range"]), [contenteditable]')) {
+          event.preventDefault();
+        }
+      });
+    }
+  }
   const liveStart = element('live-start');
   const liveCard = element('live-session-card');
   const liveWarning = element('live-warning');
@@ -76,26 +86,15 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   const harmony = new SharedHarmony();
   const synth = new Synth();
   let releaseEffectHolds = () => {};
-  const vst = vst3 ? setupVst3Network(silence, runArps, (note, step) => {
-    publish({ type: 'notes', at: performance.now(), notes: [note] });
-    if (step) publish({ type: 'arp', ...step });
-  }, () => padboard?.release(), settings => padboard?.setRetrigger(settings)) : undefined;
-  const browser = vst ? undefined : setupMidiPanel(silence, runArps, sessionChanged, () => padboard?.release());
-  const { midi, transport } = vst ?? browser!;
-  const webPads = browser && application.hasAttribute('data-web-pads') ? new WebPads(browser.midi, transport, runArps) : undefined;
-  const backend = vst ?? webPads;
-  const padboard = backend ? mountPadboard(application, silence, backend.playPad, backend.configureRetrigger) : undefined;
-  if (vst3) {
-    audioButton.hidden = true;
-    application.querySelectorAll<HTMLElement>('.signal-audio, .signal-outputs, .bend-wheel').forEach(element => {
-      element.hidden = true;
-    });
-  }
+  const browser = setupMidiPanel(silence, runArps, sessionChanged, () => padboard?.release());
+  const { midi, transport } = browser;
+  const webPads = application.hasAttribute('data-web-pads') ? new WebPads(midi, transport, runArps) : undefined;
+  const padboard = webPads ? mountPadboard(application, silence, webPads.playPad, webPads.configureRetrigger) : undefined;
   if (transport instanceof InternalTransport) application.dataset.clock = 'internal';
   const sequenceOutput = {
-    scheduleAudio: vst?.schedule ?? synth.scheduleNote.bind(synth),
+    scheduleAudio: synth.scheduleNote.bind(synth),
     playMidi: (event: NoteEvent) => {
-      if (!vst || event.type === 'noteOff') midi.play([event]);
+      midi.play([event]);
       if (observer) publish({ type: 'notes', at: performance.now(), notes: [event] });
     },
   };
@@ -113,14 +112,14 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     const host = element(window + '-window').querySelector<HTMLElement>('.bend-wheel')!;
     return mountPitchBend(host, 'Pitch Bend, ' + label, value => {
       synth.setBend(window, value);
-      if (webPads) browser!.midi.bend(window, value);
+      if (webPads) midi.bend(window, value);
     });
   });
   if (webPads) {
     const reset = mountPitchBend(element('padboard').querySelector('.bend-wheel')!, 'Pitch Bend, Padboard',
-      value => browser!.midi.bend('pads', value));
+      value => midi.bend('pads', value));
     resetBends.push(reset);
-    element('vst3-score-view').addEventListener('click', reset);
+    element('instrument-score-view').addEventListener('click', reset);
   }
   const { upper, lower } = windows;
   let arpTimer: number | undefined;
@@ -152,16 +151,12 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     const pulseWasArmed = pulse.armed;
     const pulseStep = pulse.currentStep;
     const pattern = pulse.patternRevision;
-    if (vst) {
-      if (snapshot.state === 'lost') arp.setArmed(false);
-      vst.syncArp(arp.nativeProgram());
-    }
-    const arpDue = vst ? Infinity : arp.update(snapshot, now) ?? Infinity;
+    const arpDue = arp.update(snapshot, now) ?? Infinity;
     if (webPads?.playing && snapshot.state !== 'playing') padboard?.release();
     const nextDue = Math.min(webPads?.update(snapshot) ?? Infinity, arpDue, pulse.update(snapshot, now) ?? Infinity);
     if (arp.armed !== arpWasArmed || pulse.armed !== pulseWasArmed || pulse.currentStep !== pulseStep
         || pulse.patternRevision !== pattern) lower.refresh();
-    if (snapshot.state === 'playing' && ((!vst && arp.armed && arp.hasNotes) || pulse.armed || webPads?.active)) {
+    if (snapshot.state === 'playing' && ((arp.armed && arp.hasNotes) || pulse.armed || webPads?.active)) {
       const delay = Math.max(1, Math.min(12, nextDue - performance.now()));
       arpTimer = window.setTimeout(() => runArps(), delay);
     }
@@ -209,17 +204,15 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     upper.silence(keepArpsArmed);
     lower.silence(keepArpsArmed);
     synth.silence();
-    if (vst && keepArpsArmed) vst.releaseTransportNotes();
-    else midi.silence();
+    midi.silence();
     if (observer) publish({ type: 'silence', at: performance.now() });
     runArps();
   }
 
   const channel = document.getElementById('editor-channel');
   const sections = [channel ? 'visual' : 'chords', 'routing', 'synths', 'effects'] as const;
-  const visibleSections = vst3 ? [] : sections;
-  const tabs = visibleSections.map(section => element<HTMLButtonElement>('tab-' + section));
-  const panels = visibleSections.map(section => element('panel-' + section));
+  const tabs = sections.map(section => element<HTMLButtonElement>('tab-' + section));
+  const panels = sections.map(section => element('panel-' + section));
   let selected = 0;
   const midiPanel = webPads ? element('web-outputs') : undefined;
   const midiTab = webPads ? element('tab-midi') : undefined;
@@ -252,7 +245,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   }
 
   function openDefaultSection(): void {
-    if (!vst3) openSection(0, true);
+    openSection(0, true);
   }
 
   if (live) {
@@ -280,14 +273,19 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   });
 
   const suspend = () => {
-    browser?.stopExternal?.();
+    browser.stopExternal?.();
     silence();
   };
   document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
   window.addEventListener('pagehide', suspend);
   window.addEventListener('blur', () => {
-    if (suspendOnBlur || browser?.hasOutputs?.()) suspend();
+    if (suspendOnBlur || browser.hasOutputs?.()) suspend();
     else {
+      if (webPads) {
+        upper.releaseInputs();
+        lower.releaseInputs();
+        releaseEffectHolds();
+      }
       padboard?.release();
       for (const reset of resetBends) reset();
     }
@@ -295,7 +293,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   window.screen.orientation?.addEventListener('change', suspend);
   window.matchMedia('(orientation: landscape)').addEventListener('change', suspend);
 
-  if (!vst3) releaseEffectHolds = mountSoundSettings(synth, () => {
+  releaseEffectHolds = mountSoundSettings(synth, () => {
     const now = performance.now();
     arp.refreshPendingAudio(now);
     pulse.refreshPendingAudio(now);

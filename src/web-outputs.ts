@@ -54,7 +54,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   application.append(panel);
   const din = document.createElement('button');
   din.id = 'tab-midi';
-  din.className = 'vst3-icon-button';
+  din.className = 'instrument-icon-button';
   din.title = 'MIDI';
   din.setAttribute('aria-label', 'MIDI');
   din.setAttribute('aria-controls', panel.id);

@@ -172,4 +172,4 @@ Max публикует `webchordus.local` по mDNS через Wi-Fi или Ethe
 
 ## Архив проекта
 
-VST3 — завершённый эксперимент. Исходники и материалы сохранены в репозитории. [История VST3](docs/VST3-PLAN.md)
+Разработка VST3 завершена. Полная история и инструкции сборки сохранены в локальной ветке **archive/vst3** (60f3dc4). В репозитории с этой веткой откройте отдельную копию командой `git worktree add ../webchordus-vst3 archive/vst3`. Для восстановления из резервного файла выполните `git clone -b archive/vst3 webchordus.bundle webchordus-vst3`.
