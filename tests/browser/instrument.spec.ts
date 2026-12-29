@@ -215,7 +215,7 @@ test('iPhone and iPad launch from the Home Screen in landscape', async ({ browse
       await expect(page.locator('#mobile-install')).toBeHidden();
       await page.locator('#enter-fullscreen').tap();
       await expect(page.locator('#mobile-rotate')).toBeVisible();
-      for (const id of ['harmonic-grid', 'orbit-guides']) {
+      for (const id of ['harmonic-grid', 'orbit-guides', 'orbit-satellite']) {
         await expect(page.locator('#' + id)).toHaveAttribute('width', '0');
       }
       await page.setViewportSize({ width, height });
@@ -1478,7 +1478,7 @@ test('launcher poster animates only before START and works without MIDI or fulls
   await expect.poll(count).toBeGreaterThan(still + 30);
   await start.click();
   await expect(page.locator('.key').first()).toBeVisible();
-  for (const id of ['harmonic-grid', 'orbit-guides']) {
+  for (const id of ['harmonic-grid', 'orbit-guides', 'orbit-satellite']) {
     await expect(page.locator('#' + id)).toHaveAttribute('width', '0');
   }
   const stopped = await count();
@@ -1486,6 +1486,36 @@ test('launcher poster animates only before START and works without MIDI or fulls
   expect(await count()).toBe(stopped);
   await page.locator('#back-to-launcher').click();
   await expect.poll(count).toBeGreaterThan(stopped);
+});
+
+test('jog captures the pointer, follows both directions and coasts without starting the instrument', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.addInitScript(() => {
+    const arc = CanvasRenderingContext2D.prototype.arc;
+    CanvasRenderingContext2D.prototype.arc = function (...args) {
+      if (this.canvas.id === 'harmonic-grid' && args[2] === 386) (window as any).angle = args[3];
+      arc.apply(this, args);
+    };
+    document.addEventListener('pointerdown', e => (window as any).id = e.pointerId);
+  });
+  await page.goto('/');
+  const art = page.locator('#harmonic-grid');
+  const angle = () => page.evaluate(() => (window as any).angle as number);
+  const captured = () => art.evaluate((c: HTMLCanvasElement) => c.hasPointerCapture((window as any).id));
+  await page.mouse.move(670, 518);
+  await page.mouse.down();
+  await expect.poll(captured).toBe(true);
+  const before = await angle();
+  await page.mouse.move(922, 266, { steps: 6 });
+  await expect.poll(angle).toBeGreaterThan(before + 1.4);
+  await page.mouse.move(670, 518, { steps: 6 });
+  await expect.poll(angle).toBeLessThan(before + .1);
+  await page.mouse.move(690, 634);
+  await page.mouse.up();
+  await expect.poll(captured).toBe(false);
+  await expect.poll(angle).toBeLessThan(before - .6);
+  await expect(page.locator('.instrument')).toHaveCount(0);
+  expect(await page.evaluate(() => [scrollY, window.getSelection()?.toString()])).toEqual([0, '']);
 });
 
 test('launcher keeps static artwork and START without WebGL', async ({ page }) => {

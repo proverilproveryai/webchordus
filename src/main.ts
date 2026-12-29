@@ -321,7 +321,7 @@ syncFullscreen();
 
 if (pages) {
   entry.classList.add('poster');
-  for (const id of ['pages-welcome', 'orbit-guides', 'harmonic-grid', 'ipad-browser', 'poster-links']) {
+  for (const id of ['pages-welcome', 'orbit-guides', 'orbit-satellite', 'harmonic-grid', 'ipad-browser', 'poster-links']) {
     document.getElementById(id)!.hidden = false;
   }
   enter.textContent = 'START';
