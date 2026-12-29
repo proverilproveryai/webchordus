@@ -242,6 +242,7 @@
           <button type="button" data-pad-mode="drum" aria-pressed="true">Drum</button>
           <button type="button" data-pad-mode="chord" aria-pressed="false">Chord</button>
         </div>
+        <div id="padboard-chord-octave" hidden></div>
         <div class="padboard-drum-tools">
           <div class="segments padboard-layout" role="group" aria-label="Раскладка Drum">
             <button type="button" data-pad-layout="all" aria-pressed="true">Все пэды</button>
@@ -260,29 +261,33 @@
           <div class="padboard-grid" role="group" aria-label="Пэды Padboard"></div>
         </div>
         <div class="padboard-retrigger" role="group" aria-label="Ретриг Drum">
+          <div class="segments padboard-families" role="group" aria-label="Тип ритма">
+            <button type="button">Деления</button>
+            <button type="button">Группы</button>
+            <button type="button">Рисунки</button>
+          </div>
           <div class="padboard-rhythm-strip">
-            <input id="padboard-rhythm" type="range" min="0" max="9" step="1" value="2" aria-label="Ритм ретрига">
-            <div class="padboard-rhythm-ticks" aria-hidden="true">
-              <span>¼</span><span>⅛</span><span>1/16</span><span>1/32</span><span>1/64</span>
-              <span>⅛T</span><span>1/16T</span><span>3–3–2</span><span>↗</span><span>↔</span>
-            </div>
+            <input id="padboard-rhythm" type="range" min="0" max="6" step="1" value="2" aria-label="Ритм ретрига">
+            <div class="padboard-rhythm-ticks" aria-hidden="true"></div>
           </div>
           <div class="padboard-retrigger-controls">
             <div class="padboard-rhythm-heading">
               <button type="button" id="padboard-retrigger-toggle" aria-pressed="false">Ретриг</button>
               <output id="padboard-rhythm-value" for="padboard-rhythm">1/16</output>
             </div>
-            <div class="segments padboard-velocity" role="group" aria-label="Динамика ретрига">
-              <button type="button" data-pad-velocity="0" aria-pressed="true">Ровно</button>
-              <button type="button" data-pad-velocity="1" aria-pressed="false">Акценты</button>
-              <button type="button" data-pad-velocity="2" aria-pressed="false">Волна</button>
+            <div class="padboard-dynamics" role="group" aria-label="Динамика ретрига">
+              <div class="segments padboard-velocity">
+                <button type="button" data-pad-velocity="0" aria-pressed="true">Ровно</button>
+                <button type="button" data-pad-velocity="1" aria-pressed="false">Акценты</button>
+                <button type="button" data-pad-velocity="2" aria-pressed="false">Волна</button>
+              </div>
+              <label class="padboard-depth">
+                <span>Глубина</span>
+                <input id="padboard-depth" type="range" min="0" max="100" step="1" value="50">
+                <output id="padboard-depth-value" for="padboard-depth">50%</output>
+              </label>
+              <button type="button" id="padboard-reseed" aria-label="Новая вариация силы ударов">Вариация</button>
             </div>
-            <label class="padboard-depth">
-              <span>Глубина</span>
-              <input id="padboard-depth" type="range" min="0" max="100" step="1" value="50">
-              <output id="padboard-depth-value" for="padboard-depth">50%</output>
-            </label>
-            <button type="button" id="padboard-reseed">Новая динамика</button>
           </div>
         </div>
       </div>

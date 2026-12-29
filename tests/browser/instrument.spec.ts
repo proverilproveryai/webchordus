@@ -1074,6 +1074,79 @@ test('Padboard sends identical MIDI in all four banks and releases before remapp
   expect(await scan()).toEqual(pairs([120, 121, 122, 123, 124, 125, 126, 127]));
 });
 
+test('Padboard chord octave is latched per attack and leaves single notes unchanged', async ({ page }) => {
+  await connectMidi(page);
+  await page.locator('#instrument-pads-view').click();
+  await page.locator('[data-pad-mode="chord"]').click();
+  const knob = page.locator('#padboard-chord-octave input');
+  await expect(knob).toHaveValue('0');
+  const pad = (id: number) => page.locator('[data-pad="' + id + '"]');
+  await pad(56).hover();
+  await page.mouse.down();
+  await knob.evaluate((el: HTMLInputElement) => {
+    el.value = '2';
+    el.dispatchEvent(new Event('input'));
+  });
+  await expect(knob).toHaveAttribute('aria-valuetext', '+2');
+  await page.mouse.up();
+  await pad(58).click();
+  await pad(60).click();
+  await knob.press('Home');
+  await pad(59).click();
+  await pad(61).click();
+  const packets = await page.evaluate(() => (window as any).packets as number[][]);
+  const expected = [60,64,67, 88,91,96, 60, 43,48,52, 64];
+  for (const code of [144,128]) {
+    expect(packets.filter(p => p[0] === code).map(p => p[1])).toEqual(expected);
+  }
+});
+
+test('Padboard retains rhythm choices and confirms variation only with depth', async ({ page }) => {
+  await connectMidi(page);
+  await page.locator('#instrument-pads-view').click();
+  const family = page.locator('.padboard-families button');
+  const value = page.locator('#padboard-rhythm-value');
+  await family.nth(1).click();
+  await expect(value).toHaveText('3–3–2');
+  await page.locator('#padboard-rhythm').press('End');
+  await expect(value).toHaveText('3–3–2–3–2–3');
+  await family.last().click();
+  await expect(value).toHaveText('Разгон');
+  await family.first().click();
+  await expect(value).toHaveText('1/16');
+  await page.locator('[data-pad-layout="bank"]').click();
+  await family.nth(1).click();
+  await expect(value).toHaveText('3–3–2–3–2–3');
+  const variation = page.locator('#padboard-reseed');
+  await expect(variation).toBeDisabled();
+  await page.locator('[data-pad-velocity="1"]').click();
+  await variation.click();
+  await expect(variation).toHaveText('Готово ✓');
+  await expect(variation).toHaveText('Вариация');
+  await page.locator('#padboard-depth').press('Home');
+  await expect(variation).toBeDisabled();
+});
+
+test('Padboard seven steps follow External Clock Start and release on Stop', async ({ page }) => {
+  const { packets } = await externalRig(page);
+  await page.locator('#instrument-pads-view').click();
+  await page.locator('.padboard-families button').nth(1).click();
+  const rhythm = page.locator('#padboard-rhythm');
+  await rhythm.press('Home');
+  await rhythm.press('ArrowRight');
+  await expect(page.locator('#padboard-rhythm-value')).toHaveText('2–2–3');
+  await page.locator('#padboard-retrigger-toggle').click();
+  await page.evaluate(() => (window as any).stream());
+  await page.locator('[data-pad="56"]').hover();
+  await page.mouse.down();
+  await expect.poll(async () => (await packets()).filter(p => p[0] === 144).length).toBeGreaterThan(3);
+  await page.evaluate(() => { (window as any).end(); (window as any).incoming(252); });
+  await expect(page.locator('[data-pad][data-pressed]')).toHaveCount(0);
+  await page.mouse.up();
+  const log = await packets();
+  expect(log.filter(p => p[0] === 144)).toHaveLength(log.filter(p => p[0] === 128).length);
+});
+
 test('Padboard releases multiple touches, chord voices and retrigger on Stop', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium');
   await connectMidi(page);
@@ -1094,14 +1167,27 @@ test('Padboard releases multiple touches, chord voices and retrigger on Stop', a
   expect((await bytes()).map(p => p[0])).toEqual([153, 153, 137, 137]);
   expect((await bytes())[0]).toEqual([153, 36, 90]);
   await page.locator('[data-pad-mode="chord"]').click();
-  await page.locator('[data-pad="60"]').click();
+  await page.locator('[data-pad="56"]').click();
   expect((await bytes()).slice(4).map(p => p[0])).toEqual([153, 153, 153, 137, 137, 137]);
+  // Hold a triad and its shared root, then move the octave dial with a third finger.
+  const triad = await point(56, 1);
+  const root = await point(60, 2);
+  const dial = (await page.locator('#padboard-chord-octave .knob-control').boundingBox())!;
+  const finger = { x: dial.x + dial.width / 2, y: dial.y + dial.height / 2, id: 3 };
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [triad, root, finger] });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchMove',
+    touchPoints: [triad, root, { ...finger, y: finger.y + 32 }] });
+  await expect(page.locator('#padboard-chord-octave input')).toHaveValue('-2');
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(async () => (await bytes()).slice(10).map(p => p.slice(0, 2))).toEqual([
+    [153,60], [153,64], [153,67], [137,64], [137,67], [137,60],
+  ]);
   await page.locator('[data-pad-mode="drum"]').click();
   await page.locator('#padboard-retrigger-toggle').click();
   await page.locator('#transport-toggle').click();
   await page.locator('[data-pad="56"]').hover();
   await page.mouse.down();
-  await expect.poll(async () => (await bytes()).length).toBeGreaterThan(13);
+  await expect.poll(async () => (await bytes()).length).toBeGreaterThan(19);
   await page.locator('#transport-toggle').evaluate(button => (button as HTMLButtonElement).click());
   await page.mouse.up();
   const sent = await bytes();

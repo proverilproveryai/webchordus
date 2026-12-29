@@ -2,16 +2,13 @@ import { DEFAULT_VELOCITY } from './instrument.ts';
 import type { MidiOutput } from './midi.ts';
 import { defaultRetrigger, type PadAction, type RetriggerSettings } from './padboard.ts';
 import type { TransportSnapshot, TransportSource } from './transport.ts';
-
-// Standalone transport counts quarter notes in 4/4.
-const divisions = [1, .5, .25, .125, .0625, 1 / 3, 1 / 6];
-const patterns = [[0, 3, 6, 8, 11, 14], [0, 4, 8, 10, 12, 13, 14, 15], [0, 2, 3, 8, 11, 13, 15]];
+import { cycles, divisions } from './pad-rhythms.ts';
 
 export function nextHit(rhythm: number, from: number): number {
   const division = divisions[rhythm] ?? .25;
   let index = Math.ceil(from / division);
-  const pattern = patterns[rhythm - divisions.length];
-  while (pattern && !pattern.includes(index & 15)) ++index;
+  const pattern = cycles.get(rhythm);
+  while (pattern && !pattern.hits.includes(index % pattern.length)) ++index;
   return index * division;
 }
 
@@ -29,7 +26,7 @@ export function padVelocity(settings: RetriggerSettings, pitch: number, beat: nu
   return Math.max(1, Math.min(127, DEFAULT_VELOCITY + Math.sign(delta) * Math.round(Math.abs(delta))));
 }
 
-type Held = Extract<PadAction, { pressed: true }> & { next: number; until: number };
+type Held = Extract<PadAction, { pressed: true }> & { next: number; until: number; last: number };
 
 export class WebPads {
   private held = new Map<number, Held>();
@@ -63,7 +60,7 @@ export class WebPads {
       return;
     }
     if (old) return;
-    const p = { ...action, next: Infinity, until: Infinity };
+    const p = { ...action, last: -Infinity, next: Infinity, until: Infinity };
     this.held.set(action.pad, p);
     const clock = this.transport.read(performance.now());
     if (p.drum && this.settings.enabled && clock.state === 'playing') {
@@ -78,7 +75,7 @@ export class WebPads {
     const clock = this.transport.read(performance.now());
     if (changed && clock.state === 'playing') {
       for (const p of this.held.values()) {
-        if (p.drum) p.next = settings.enabled ? nextHit(settings.rhythm, clock.beat) : Infinity;
+        if (p.drum) p.next = settings.enabled ? nextHit(settings.rhythm, Math.max(clock.beat, p.last + 1e-6)) : Infinity;
       }
       this.wake();
     }
@@ -104,6 +101,7 @@ export class WebPads {
           // Skip missed ticks after a stalled browser frame.
           p.next = nextHit(this.settings.rhythm, clock.beat + 1e-6);
         } else {
+          p.last = beat;
           this.send(p, padVelocity(this.settings, p.pitches[0], beat));
           p.until = beat + (p.next - beat) * .55;
         }

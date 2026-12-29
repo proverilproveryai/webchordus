@@ -68,3 +68,49 @@ test('Drum map preserves quadrant order and octave offsets across the full range
     });
   }
 });
+
+test('Free sixteenth cycles keep phase across bars and skip stale steps', () => {
+  const fixtures = [
+    [10, 5, [0,3]], [11, 7, [0,2,4]], [12, 7, [0,3,5]],
+    [7, 8, [0,3,6]], [13, 8, [0,3,5]], [14, 8, [0,2,5]],
+    [15, 10, [0,3,6,8]], [16, 10, [0,3,5,8]], [17, 12, [0,3,6,8,10]],
+    [18, 16, [0,3,6,9,12]], [19, 16, [0,3,6,8,11,13]],
+  ] as const;
+  for (const [id, length, hits] of fixtures) {
+    for (let step = 0; step < 128; step++) {
+      let expected = step;
+      while (!hits.some(hit => hit === expected % length)) expected++;
+      assert.equal(nextHit(id, step / 4), expected / 4);
+      if (step > 0) assert.equal(nextHit(id, (step - .5) / 4), expected / 4);
+    }
+  }
+});
+
+test('BPM scales gate time, pattern switches do not double a shared onset', () => {
+  const midi = new MidiOutput();
+  const events: number[] = [];
+  midi.setRoutes({ pads: { id: 'test', channel: 1, send: bytes => events.push(bytes[0]) } });
+  const clock = { state: 'playing' as const, beat: 0, bpm: 120, revision: 1 };
+  const pads = new WebPads(midi, { read: () => clock }, () => {});
+  const choose = (rhythm: number) => pads.configureRetrigger({ ...defaultRetrigger, enabled: true, rhythm });
+  choose(11);
+  pads.playPad({ pressed: true, pitches: [36], pad: 1, drum: true });
+  for (const bpm of [120, 90]) {
+    clock.bpm = bpm;
+    const before = performance.now();
+    const due = pads.update(clock);
+    const gate = .5 * .55 * 60000 / bpm;
+    assert.ok(due >= before + gate && due <= performance.now() + gate);
+  }
+  choose(12);
+  pads.update(clock);
+  assert.deepEqual(events, [144]);
+  clock.beat = .5;
+  pads.update(clock);
+  assert.deepEqual(events, [144, 128]);
+  clock.beat = .75;
+  pads.update(clock);
+  clock.beat = 10;
+  pads.update(clock);
+  assert.deepEqual(events, [144, 128, 144, 128]);
+});

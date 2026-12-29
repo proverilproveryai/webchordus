@@ -1,4 +1,6 @@
 import { MODES, nameOfPitch, type ScaleMode } from './instrument.ts';
+import { createKnob } from './module-knobs.ts';
+import { cycles, rhythmFamilies, rhythmNames } from './pad-rhythms.ts';
 
 type PadMode = 'drum' | 'chord';
 export type PadAction = { pad: number } & (
@@ -36,12 +38,11 @@ function chordLabels(tonic: number, mode: ScaleMode, degree: number): PadLabel[]
   const triad = nameOfPitch(root) + quality;
   const seventhSuffix = quality === 'dim' ? 'm7♭5' : quality + (seventh - root === 11 ? 'maj7' : '7');
   return [
-    { text: nameOfPitch(root), pitches: [root], degree: degrees[degree] },
-    ...pitches.slice(1).map(pitch => ({ text: nameOfPitch(pitch), pitches: [pitch] })),
-    { text: triad, pitches: [root, third, fifth] },
+    { text: triad, pitches: [root, third, fifth], degree: degrees[degree] },
     { text: nameOfPitch(root) + seventhSuffix, pitches },
     { text: triad + '/' + nameOfPitch(third), pitches: [third, fifth, root + 12] },
     { text: triad + '/' + nameOfPitch(fifth), pitches: [fifth, root + 12, third + 12] },
+    ...pitches.map(pitch => ({ text: nameOfPitch(pitch), pitches: [pitch] })),
   ];
 }
 
@@ -76,6 +77,12 @@ export function mountPadboard(
     return { button, matrix };
   });
   const modeButtons = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-pad-mode]'));
+  const chordTools = panel.querySelector<HTMLElement>('#padboard-chord-octave')!;
+  const octave = createKnob({
+    label: 'Октава аккордов', min: -2, max: 2, reset: 0,
+    format: value => value > 0 ? '+' + value : String(value),
+  }, 0, () => {}); // Read once per attack so held voices retain their original pitches.
+  chordTools.append(octave.element);
   const drumTools = panel.querySelector<HTMLElement>('.padboard-drum-tools')!;
   const octaveLabel = panel.querySelector<HTMLOutputElement>('#padboard-octave')!;
   const octaveDown = panel.querySelector<HTMLButtonElement>('#padboard-octave-down')!;
@@ -84,8 +91,10 @@ export function mountPadboard(
   const toggleRetrigger = panel.querySelector<HTMLButtonElement>('#padboard-retrigger-toggle')!;
   const rhythm = panel.querySelector<HTMLInputElement>('#padboard-rhythm')!;
   const rhythmValue = panel.querySelector<HTMLOutputElement>('#padboard-rhythm-value')!;
-  const rhythmTicks = panel.querySelectorAll('.padboard-rhythm-ticks span');
-  const rhythms = ['1/4', '1/8', '1/16', '1/32', '1/64', '1/8T', '1/16T', '3–3–2', 'Разгон', 'Вопрос–ответ'];
+  const tickStrip = panel.querySelector<HTMLElement>('.padboard-rhythm-ticks')!;
+  const families = panel.querySelectorAll<HTMLButtonElement>('.padboard-families button');
+  let family = 0;
+  const choices = [defaultRetrigger.rhythm, 7, 8];
   const velocities = panel.querySelectorAll<HTMLButtonElement>('[data-pad-velocity]');
   const depth = panel.querySelector<HTMLInputElement>('#padboard-depth')!;
   const depthValue = panel.querySelector<HTMLOutputElement>('#padboard-depth-value')!;
@@ -127,6 +136,7 @@ export function mountPadboard(
   function layout(): void {
     panel.dataset.mode = grid.dataset.mode = mode;
     const bankView = mode === 'drum' && singleBank;
+    chordTools.hidden = mode !== 'chord';
     drumTools.hidden = mode !== 'drum';
     retrigger.hidden = mode !== 'drum';
     rhythm.setAttribute('aria-orientation', bankView ? 'horizontal' : 'vertical');
@@ -204,7 +214,11 @@ export function mountPadboard(
     held.set(key, position);
     if (alreadyHeld) return;
     pads[position].dataset.pressed = '';
-    play({ pad: numberOf(position), pitches: labels[position].pitches, pressed: true, drum: mode === 'drum' });
+    const notes = labels[position].pitches;
+    const pitches = mode === 'chord' && notes.length > 1
+      ? notes.map(note => note + octave.value * 12)
+      : notes;
+    play({ pad: numberOf(position), pitches, pressed: true, drum: mode === 'drum' });
   }
 
   function releaseInput(key: string): void {
@@ -223,6 +237,7 @@ export function mountPadboard(
   }
 
   function release(): void {
+    octave.cancelDrag();
     for (const pointer of pointers.keys()) endPointer(pointer);
     for (const key of held.keys()) releaseInput(key);
   }
@@ -272,18 +287,38 @@ export function mountPadboard(
   grid.addEventListener('contextmenu', event => event.preventDefault());
   grid.addEventListener('touchmove', event => { if (event.cancelable) event.preventDefault(); }, { passive: false });
 
+  function setFamily(index: number): void {
+    family = index;
+    families.forEach((button, i) => button.setAttribute('aria-pressed', String(i === family)));
+    const ids = rhythmFamilies[family];
+    rhythm.max = String(ids.length - 1);
+    tickStrip.replaceChildren(...ids.map((id, i) => {
+      const tick = document.createElement('span');
+      tick.textContent = family === 1 ? String(cycles.get(id)!.length)
+        : family === 2 ? ['↗', '↔'][i] : rhythmNames[id];
+      return tick;
+    }));
+  }
+  families.forEach((button, index) => button.addEventListener('click', () => {
+    setFamily(index);
+    changeRetrigger({ rhythm: choices[index] });
+  }));
+  setFamily(0);
+
   function showRetrigger(): void {
     toggleRetrigger.setAttribute('aria-pressed', String(settings.enabled));
-    rhythm.value = String(settings.rhythm);
-    rhythmValue.value = rhythms[settings.rhythm];
+    choices[family] = settings.rhythm;
+    rhythm.value = String(rhythmFamilies[family].indexOf(settings.rhythm));
+    rhythmValue.value = rhythmNames[settings.rhythm];
     rhythm.setAttribute('aria-valuetext', rhythmValue.value);
-    rhythmTicks.forEach((tick, index) => tick.toggleAttribute('data-active', index === settings.rhythm));
+    Array.from(tickStrip.children).forEach((tick, i) => tick.toggleAttribute('data-active', i === rhythm.valueAsNumber));
     for (const button of velocities) {
       button.setAttribute('aria-pressed', String(Number(button.dataset.padVelocity) === settings.velocity));
     }
     depth.value = String(settings.depth);
     depthValue.value = depth.value + '%';
-    depth.disabled = reseed.disabled = settings.velocity === 0;
+    depth.disabled = settings.velocity === 0;
+    reseed.disabled = depth.disabled || settings.depth === 0;
   }
 
   function sendRetrigger(): void {
@@ -305,6 +340,10 @@ export function mountPadboard(
     button.addEventListener('click', () => changeRetrigger({ velocity: Number(button.dataset.padVelocity) }));
   }
   function bindSlider(slider: HTMLInputElement, field: 'rhythm' | 'depth', thumb: number): void {
+    function select(value: number): void {
+      const next = field === 'rhythm' ? rhythmFamilies[family][value] : value;
+      if (settings[field] !== next) changeRetrigger({ [field]: next }, true);
+    }
     let drag: number | undefined;
     function move(event: PointerEvent): void {
       const bounds = slider.getBoundingClientRect();
@@ -314,7 +353,7 @@ export function mountPadboard(
       if (length <= thumb) return;
       const ratio = Math.min(1, Math.max(0, (position - thumb / 2) / (length - thumb)));
       const value = Math.round(ratio * Number(slider.max));
-      if (settings[field] !== value) changeRetrigger({ [field]: value }, true);
+      select(value);
     }
     slider.addEventListener('pointerdown', event => {
       if (event.button !== 0 || drag !== undefined || slider.disabled) return;
@@ -334,15 +373,19 @@ export function mountPadboard(
         if (settingsTimer !== undefined) sendRetrigger();
       });
     }
-    slider.addEventListener('input', () => changeRetrigger({ [field]: slider.valueAsNumber }, true));
+    slider.addEventListener('input', () => select(slider.valueAsNumber));
     slider.addEventListener('change', () => { if (settingsTimer !== undefined) sendRetrigger(); });
   }
 
   bindSlider(rhythm, 'rhythm', 18);
   bindSlider(depth, 'depth', 16);
+  let confirmation: number | undefined;
   reseed.addEventListener('click', () => {
     const [seed] = crypto.getRandomValues(new Uint32Array(1));
     changeRetrigger({ seed: seed & 0x7fffffff });
+    window.clearTimeout(confirmation);
+    reseed.textContent = 'Готово ✓';
+    confirmation = window.setTimeout(() => { reseed.textContent = 'Вариация'; }, 650);
   });
   showRetrigger();
 

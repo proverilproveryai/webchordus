@@ -1138,7 +1138,7 @@ button.primary:enabled, #live-pair:enabled {
   background: var(--blue);
   border-color: var(--blue);
 }
-[data-padboard] :is(.padboard-header .segments, .padboard-banks, .padboard-velocity) button[aria-pressed="true"] {
+[data-padboard] :is(.padboard-header .segments, .padboard-banks, .padboard-velocity, .padboard-families) button[aria-pressed="true"] {
   color: var(--blue);
   background: var(--instrument-selected);
   border-color: var(--blue);
@@ -1201,11 +1201,24 @@ button.primary:enabled, #live-pair:enabled {
 .padboard-retrigger {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   min-width: 0;
   min-height: 0;
 }
+#padboard-chord-octave .knob {
+  grid-template: 44px / auto 44px 2em;
+  gap: 4px;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.padboard-families { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.padboard-families button { min-width: 0; padding-inline: 1px; font-size: .75rem; }
+.padboard-dynamics { display: grid; min-width: 0; gap: 6px; }
+.padboard-dynamics button#padboard-reseed { min-width: 7em; }
+#padboard-rhythm-value { overflow-wrap: anywhere; font-size: .8rem; }
 .padboard-retrigger-controls {
   display: grid;
   gap: 6px;
@@ -1235,8 +1248,11 @@ button.primary:enabled, #live-pair:enabled {
   align-content: center;
   justify-content: start;
 }
-#padboard[data-single-bank] .padboard-retrigger { grid-template-columns: minmax(0, 1fr); align-content: center; }
+#padboard[data-single-bank] .padboard-retrigger { grid-template: auto auto auto auto / minmax(0, 1fr); align-content: center; }
 #padboard[data-single-bank] .padboard-retrigger-controls { display: contents; }
+@media (max-height: 420px) {
+  #padboard[data-single-bank] .padboard-retrigger { gap: 3px; }
+}
 #padboard[data-single-bank] .padboard-rhythm-strip { display: block; grid-row: 2; }
 #padboard[data-single-bank] .padboard-rhythm-strip input { writing-mode: horizontal-tb; direction: ltr; }
 .padboard-retrigger button { min-block-size: 32px; }
