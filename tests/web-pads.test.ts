@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MidiOutput } from '../src/midi.ts';
-import { defaultRetrigger } from '../src/padboard.ts';
+import { defaultRetrigger, drumNote } from '../src/padboard.ts';
 import { WebPads, nextHit, padVelocity } from '../src/web-pads.ts';
 
 test('Padboard divisions, triplets and masks repeat on the native grid', () => {
@@ -49,4 +49,22 @@ test('WebPads skips short taps, respects the gate and releases shared pitches on
   assert.equal(packets.length, 3);
   pads.playPad({ ...up, pad: 2 });
   assert.equal(packets.length, 4);
+});
+
+test('Drum map preserves quadrant order and octave offsets across the full range', () => {
+  const rows = [
+    [80,81,82,83,96,97,98,99],
+    [76,77,78,79,92,93,94,95],
+    [72,73,74,75,88,89,90,91],
+    [68,69,70,71,84,85,86,87],
+    [48,49,50,51,64,65,66,67],
+    [44,45,46,47,60,61,62,63],
+    [40,41,42,43,56,57,58,59],
+    [36,37,38,39,52,53,54,55],
+  ];
+  for (let octave = -2; octave <= 8; octave++) {
+    rows.flat().forEach((note, position) => {
+      assert.equal(drumNote(position, octave), note + 12 * (octave - 1));
+    });
+  }
 });

@@ -16,7 +16,14 @@ const drumMaxOctave = 8;
 const octaveOf = (pitch: number) => Math.floor(pitch / 12) - 2;
 const noteWithOctave = (pitch: number) => nameOfPitch(pitch) + octaveOf(pitch);
 const matrixOf = (position: number) => Math.floor(position / 32) * 2 + Math.floor(position % 8 / 4);
-const matrixStart = (matrix: number, octave: number) => (octave + 2) * 12 + ((matrix + 2) % 4) * 16;
+// DOM quadrants are top-left first. MIDI banks start at the bottom left.
+const bankOrder = [2, 3, 0, 1];
+const matrixStart = (matrix: number, octave: number) => (octave + 2) * 12 + bankOrder.indexOf(matrix) * 16;
+
+export function drumNote(position: number, octave: number): number {
+  const rowFromBottom = 3 - Math.floor(position / 8) % 4;
+  return matrixStart(matrixOf(position), octave) + rowFromBottom * 4 + position % 4;
+}
 
 function chordLabels(tonic: number, mode: ScaleMode, degree: number): PadLabel[] {
   const intervals = MODES[mode].intervals;
@@ -56,7 +63,7 @@ export function mountPadboard(
   const layoutControls = panel.querySelector<HTMLElement>('.padboard-layout')!;
   const layoutButtons = layoutControls.querySelectorAll<HTMLButtonElement>('[data-pad-layout]');
   const bankControls = panel.querySelector<HTMLElement>('.padboard-banks')!;
-  const bankButtons = [2, 3, 0, 1].map(matrix => {
+  const bankButtons = bankOrder.map(matrix => {
     const button = document.createElement('button');
     button.type = 'button';
     button.addEventListener('click', () => {
@@ -88,7 +95,7 @@ export function mountPadboard(
   let lastSent = -Infinity;
   let mode: PadMode = 'drum';
   let singleBank = false;
-  let bank = 2;
+  let bank = bankOrder[0];
   let drumOctave = 1;
   let tonic = 0;
   let scale: ScaleMode = 'ionian';
@@ -117,9 +124,6 @@ export function mountPadboard(
   });
   const heldBy = (position: number) => Array.from(held.values()).includes(position);
   const numberOf = (position: number) => (7 - Math.floor(position / 8)) * 8 + position % 8 + 1;
-  const drumPitch = (position: number) =>
-    matrixStart(matrixOf(position), drumOctave) + (3 - Math.floor(position / 8) % 4) * 4 + position % 4;
-
   function layout(): void {
     panel.dataset.mode = grid.dataset.mode = mode;
     const bankView = mode === 'drum' && singleBank;
@@ -148,7 +152,7 @@ export function mountPadboard(
     const drum = mode === 'drum';
     labels = drum
       ? pads.map((_, position) => {
-        const pitch = drumPitch(position);
+        const pitch = drumNote(position, drumOctave);
         return pitch <= 127 ? { text: noteWithOctave(pitch), pitches: [pitch] } : { text: 'За пределами MIDI', pitches: [] };
       })
       : Array.from({ length: 8 }, (_, row) => chordLabels(tonic, scale, 7 - row)).flat();
@@ -158,7 +162,7 @@ export function mountPadboard(
       octaveUp.disabled = drumOctave === drumMaxOctave;
       const outOfRange = (index: number) => matrixStart(index, drumOctave) > 127;
       if (singleBank && outOfRange(bank)) {
-        bank = 2; // The lowest bank always has at least one playable pitch.
+        bank = bankOrder[0]; // The lowest bank always has at least one playable pitch.
         grid.replaceChildren(matrices[bank].root);
       }
       matrices.forEach(({ root, range }, index) => {

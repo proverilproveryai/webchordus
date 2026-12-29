@@ -1027,6 +1027,53 @@ async function connectMidi(page: Page) {
   await expect(page.locator('#midi-output')).toHaveValue('midi-test');
 }
 
+test('Padboard sends identical MIDI in all four banks and releases before remapping', async ({ page }) => {
+  await connectMidi(page);
+  await page.locator('#padboard-channel').selectOption('10');
+  await page.locator('#instrument-pads-view').click();
+  const banks = page.locator('.padboard-banks button');
+  const scan = () => page.locator('.padboard-pad:visible').evaluateAll(nodes => {
+    const packets = (window as Window & { packets: number[][] }).packets;
+    const start = packets.length;
+    const cells = nodes.map(node => ({ node, rect: node.getBoundingClientRect() }));
+    cells.sort((a, b) => b.rect.top - a.rect.top || a.rect.left - b.rect.left);
+    for (const { node } of cells) {
+      for (const type of ['keydown', 'keyup']) {
+        node.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', bubbles: true }));
+      }
+    }
+    return packets.slice(start).map(([status, note]) => [status, note]);
+  });
+  const pairs = (notes: number[]) => notes.flatMap(n => [[153, n], [137, n]]);
+  const full = await scan();
+  expect(full).toHaveLength(128);
+  await page.locator('[data-pad-layout="bank"]').click();
+  for (let bank = 0; bank < 4; bank++) {
+    await banks.nth(bank).click();
+    const local = await scan();
+    expect(local).toEqual(pairs(Array.from({ length: 16 }, (_, i) => 36 + bank * 16 + i)));
+    for (let row = 0; row < 4; row++) {
+      const offset = Math.floor(bank / 2) * 64 + bank % 2 * 8 + row * 16;
+      expect(local.slice(row * 8, row * 8 + 8)).toEqual(full.slice(offset, offset + 8));
+    }
+  }
+  const up = page.locator('#padboard-octave-up');
+  for (const [control, note] of [[banks.first(), 84], [up, 36]] as const) {
+    await page.locator('.padboard-matrix-pads button').nth(12).hover();
+    await page.mouse.down();
+    await control.evaluate(el => (el as HTMLButtonElement).click());
+    await page.mouse.up();
+    expect(await page.evaluate(() => (window as Window & { packets: number[][] }).packets
+      .slice(-2).map(p => p.slice(0, 2)))).toEqual(pairs([note]));
+  }
+  expect(await scan()).toEqual(pairs(Array.from({ length: 16 }, (_, i) => 48 + i)));
+  await banks.last().click();
+  for (let i = 0; i < 6; i++) await up.click();
+  await expect(banks.first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(banks.last()).toBeDisabled();
+  expect(await scan()).toEqual(pairs([120, 121, 122, 123, 124, 125, 126, 127]));
+});
+
 test('Padboard releases multiple touches, chord voices and retrigger on Stop', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium');
   await connectMidi(page);
