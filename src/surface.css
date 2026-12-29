@@ -1718,57 +1718,67 @@ button.primary:enabled, #live-pair:enabled {
   [data-web-pads] #transport-tempo::after { font-size: 9px; }
 }
 #entry.poster {
-  width: min(100%, 100rem);
-  padding: 5vw;
-  grid-template-columns: 43fr 50fr;
-  grid-template-areas: "title art" "intro art" "start art" "hint art" "links art";
-  gap: clamp(14px, 3.2vh, 42px) 5vw;
-  align-items: center;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: block;
+  width: 100%;
+  height: max(100dvh, 320px);
+  padding: 0;
+  container-type: size;
 }
-#entry.poster h1 { grid-area: title; font-size: min(6.6vw, 106px); letter-spacing: -.055em; }
-#harmonic-grid {
-  grid-area: art;
-  width: min(100%, 84dvh);
-  min-width: 0;
-  justify-self: center;
-  aspect-ratio: 1;
-  touch-action: none;
-  cursor: crosshair;
+#entry.poster > * { position: absolute; left: 4.8%; }
+#entry.poster #orbit-guides { inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#entry.poster canvas { z-index: -1; }
+#harmonic-grid { touch-action: none; cursor: crosshair; }
+#entry.poster h1 {
+  top: 2.4%;
+  left: 3.9%;
+  font-size: min(11.6vw, 15.6cqh);
+  letter-spacing: -.047em;
+  font-weight: 760;
+  color: var(--black);
 }
 #entry.poster #pages-welcome {
-  grid-area: intro;
-  max-width: 32ch;
-  font-size: clamp(16px, 1.8vw, 28px);
-  letter-spacing: -.025em;
-  line-height: 1.27;
+  top: 26%;
+  width: 41%;
+  font-size: clamp(14px, min(2.12vw, 2.9cqh), 40px);
+  font-weight: 450;
+  letter-spacing: -.024em;
+  line-height: 1.2;
 }
 #entry.poster #enter-fullscreen {
-  grid-area: start;
-  padding: .36em 1em;
+  top: 51%;
+  padding: .38em 1em;
   font: inherit;
   font-weight: 850;
-  font-size: clamp(30px, 4vw, 68px);
-  letter-spacing: -.018em;
+  font-size: min(5.1vw, 7cqh);
+  letter-spacing: -.015em;
   line-height: 1;
 }
-#ipad-browser { grid-area: hint; font-size: clamp(13px, 1.22vw, 19px); line-height: 1.4; }
-#poster-links { grid-area: links; display: flex; gap: 1.4em; font-weight: 700; font-size: clamp(15px, 1.35vw, 22px); }
-#poster-links a { text-underline-offset: .22em; }
-#entry.poster #mobile-rotate { grid-area: start; padding: 0; border: 0; }
-@media (orientation: portrait) {
-  #entry.poster {
-    padding: 4dvh 8vw;
-    grid-template-columns: 1fr;
-    grid-template-areas: "title" "art" "intro" "start" "hint" "links";
-    gap: 2dvh;
-  }
-  #entry.poster h1 { font-size: min(14vw, 10dvh); }
-  #harmonic-grid { width: min(100%, 40dvh); }
-  #entry.poster #pages-welcome { max-width: 46ch; font-size: clamp(16px, 2.7vw, 24px); }
-  #entry.poster #enter-fullscreen { font-size: clamp(32px, 6vw, 64px); }
-  #ipad-browser, #poster-links { font-size: clamp(14px, 2.1vw, 21px); }
+#entry.poster #ipad-browser { top: 66%; font-size: min(1.6vw, 2.2cqh); line-height: 1.25; }
+#entry.poster #poster-links {
+  top: 81%;
+  left: 29%;
+  display: flex;
+  gap: 1.1em;
+  font-weight: 650;
+  font-size: min(1.8vw, 2.4cqh);
 }
-@media (max-height: 480px) and (orientation: landscape) {
-  #entry.poster { padding-block: 3vh; row-gap: 2vh; }
-  #entry.poster #pages-welcome { font-size: 14px; }
+#poster-links a { text-underline-offset: .22em; }
+#entry.poster #mobile-rotate { top: 51%; padding: 0; border: 0; width: 42%; }
+@media (orientation: portrait) {
+  #entry.poster { height: max(100dvh, 650px); }
+  #entry.poster h1 { font-size: 15.1vw; top: 3%; }
+  #entry.poster #pages-welcome { top: min(18.5%, 24vw); width: 86%; font-size: clamp(14px, min(3.12vw,2.2cqh), 32px); }
+  #entry.poster #enter-fullscreen { top: 47%; font-size: 6.7vw; padding: .5em .85em; }
+  #entry.poster #ipad-browser { top: 70%; font-size: max(12px, 2vw); width: 43%; }
+  #entry.poster #poster-links { top: 88%; left: 41%; font-size: max(15px,2.5vw); }
+  #entry.poster #mobile-rotate { top: 46%; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #entry.poster #pages-welcome { top: 21%; font-size: clamp(12px, 3.3cqh, 15px); width: 44%; }
+  #entry.poster #enter-fullscreen { top: 50%; }
+  #entry.poster #ipad-browser { top: 66%; font-size: 11px; }
+  #entry.poster #poster-links { top: 82%; font-size: 13px; left: 27%; }
 }

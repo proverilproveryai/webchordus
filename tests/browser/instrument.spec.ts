@@ -215,6 +215,9 @@ test('iPhone and iPad launch from the Home Screen in landscape', async ({ browse
       await expect(page.locator('#mobile-install')).toBeHidden();
       await page.locator('#enter-fullscreen').tap();
       await expect(page.locator('#mobile-rotate')).toBeVisible();
+      for (const id of ['harmonic-grid', 'orbit-guides']) {
+        await expect(page.locator('#' + id)).toHaveAttribute('width', '0');
+      }
       await page.setViewportSize({ width, height });
       await expect(page.locator('.instrument')).toBeVisible();
       await page.setViewportSize({ width: height, height: width });
@@ -1447,9 +1450,9 @@ test('launcher poster animates only before START and works without MIDI or fulls
     Object.defineProperties(document, {
       fullscreenEnabled: { value: false }, webkitFullscreenEnabled: { value: false },
     });
-    const draw = CanvasRenderingContext2D.prototype.fillRect;
+    const draw = CanvasRenderingContext2D.prototype.clearRect;
     (window as any).draws = 0;
-    CanvasRenderingContext2D.prototype.fillRect = function (...args) {
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
       if (this.canvas.id === 'harmonic-grid') (window as any).draws++;
       draw.apply(this, args);
     };
@@ -1475,11 +1478,27 @@ test('launcher poster animates only before START and works without MIDI or fulls
   await expect.poll(count).toBeGreaterThan(still + 30);
   await start.click();
   await expect(page.locator('.key').first()).toBeVisible();
+  for (const id of ['harmonic-grid', 'orbit-guides']) {
+    await expect(page.locator('#' + id)).toHaveAttribute('width', '0');
+  }
   const stopped = await count();
   await page.waitForTimeout(1050);
   expect(await count()).toBe(stopped);
   await page.locator('#back-to-launcher').click();
   await expect.poll(count).toBeGreaterThan(stopped);
+});
+
+test('launcher keeps static artwork and START without WebGL', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'WebGLRenderingContext', { value: undefined }));
+  await page.goto('/');
+  const art = page.locator('#harmonic-grid');
+  await expect(art).toBeVisible();
+  const before = await art.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  await art.click();
+  await page.waitForTimeout(300);
+  expect(await art.evaluate((c: HTMLCanvasElement, saved) => c.toDataURL() === saved, before)).toBe(true);
+  await page.locator('#enter-fullscreen').click();
+  await expect(page.locator('.key').first()).toBeVisible();
 });
 
 test('launcher denial respects user gesture and keeps windowed entry available', async ({ page }) => {

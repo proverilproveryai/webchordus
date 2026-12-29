@@ -230,12 +230,16 @@ async function requestFullscreen(): Promise<void> {
 
 let stopGrid: (() => void) | undefined;
 function startGrid() {
-  if (pages && !stopGrid) stopGrid = mountGrid(entry.querySelector('canvas')!);
+  if (pages && !wantsInstrument && !stopGrid) stopGrid = mountGrid(entry.querySelector<HTMLCanvasElement>('#harmonic-grid')!);
+}
+
+function stopPoster() {
+  stopGrid?.();
+  stopGrid = undefined;
 }
 
 function showInstrument(): void {
-  stopGrid?.();
-  stopGrid = undefined;
+  stopPoster();
   root.dataset.playing = '';
   if (!application) {
     application = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
@@ -317,7 +321,7 @@ syncFullscreen();
 
 if (pages) {
   entry.classList.add('poster');
-  for (const id of ['pages-welcome', 'harmonic-grid', 'ipad-browser', 'poster-links']) {
+  for (const id of ['pages-welcome', 'orbit-guides', 'harmonic-grid', 'ipad-browser', 'poster-links']) {
     document.getElementById(id)!.hidden = false;
   }
   enter.textContent = 'START';
@@ -326,6 +330,7 @@ if (pages) {
 enter.addEventListener('click', () => {
   if (needsInstallation() || (!pages && !orientationAllowed())) return;
   wantsInstrument = true;
+  stopPoster();
   if (!activeScreen()) void requestFullscreen();
   if (orientationAllowed()) showInstrument();
   else syncMobileLaunch();

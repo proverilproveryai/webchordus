@@ -8,14 +8,15 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="%BASE_URL%minichord.webmanifest">
   <link rel="apple-touch-icon" href="%BASE_URL%minichord-192.png">
-  <meta name="description" content="Сенсорный браузерный инструмент с аккордами, арфой и секвенсорами.">
+  <meta name="description" content="Миди-контроллер, использующий матрицу аккордов и предназначенный для генерации мелодических и ударных секвенций. Для автономной игры или использования в связке с DAW и грувбоксами">
   <title>webchordus</title>
 </head>
 <body>
   <main class="entry" id="entry">
     <h1>webchordus</h1>
+    <canvas id="orbit-guides" width="1" height="1" aria-hidden="true" hidden></canvas>
     <canvas id="harmonic-grid" width="8" height="8" aria-hidden="true" hidden></canvas>
-    <p id="pages-welcome" hidden>Играйте аккорды и перебирайте струны арфы. Добавляйте ритм с помощью арпеджиатора и евклидова секвенсора.</p>
+    <p id="pages-welcome" hidden>Миди-контроллер, использующий матрицу аккордов и предназначенный для генерации мелодических и ударных секвенций. Для автономной игры или использования в связке с DAW и грувбоксами</p>
     <button type="button" class="primary" id="enter-fullscreen">Открыть инструмент</button>
     <p id="ipad-browser" hidden>На iPad — Safari для встроенного звука,<br> Web MIDI Browser для внешнего MIDI.</p>
     <nav id="poster-links" hidden>
