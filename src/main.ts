@@ -1,3 +1,4 @@
+import { mountTempoDigits } from './tempo-digits.ts';
 import './surface.css';
 import { mountGrid } from './harmonic-grid.ts';
 import './visuals/font.ts';
@@ -48,6 +49,7 @@ function layoutEditors(instrument: HTMLElement): HTMLElement {
     const template = document.querySelector<HTMLTemplateElement>('#instrument-controls-template')!;
     const controls = template.content.cloneNode(true) as DocumentFragment;
     instrument.dataset.webPads = '';
+    mountTempoDigits(instrument.querySelector<HTMLButtonElement>('#transport-tempo')!);
     const title = instrument.querySelector('h1')!;
     const wordmark = document.createElement('span');
     wordmark.textContent = title.textContent;

@@ -25,7 +25,7 @@
 </header>
 <section>
   <figure><figcaption>9C · До</figcaption><a><img alt="До"></a></figure>
-  <figure><figcaption>9D · Общий Performance</figcaption><a><img alt="После"></a></figure>
+  <figure><figcaption>9D · Retrigger и Velocity</figcaption><a><img alt="После"></a></figure>
 </section>
 <p>WebKit · 1133 × 744 CSS px · тестовый MIDI-выход. Нажмите на снимок, чтобы открыть оригинал.</p>
 </main>
@@ -40,7 +40,7 @@
     });
     document.querySelectorAll('figure').forEach((figure, index) => {
       figure.hidden = state[1] !== 0 && state[1] !== index + 1;
-      const path = ['before-', 'shared-'][index] + ['8', '4', 'chord'][state[0]] + '.png';
+      const path = ['before-', 'final-'][index] + ['8', '4', 'chord'][state[0]] + '.png';
       figure.querySelector('img').src = path;
       figure.querySelector('a').href = path;
     });

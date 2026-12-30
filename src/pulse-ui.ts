@@ -108,7 +108,7 @@ export function mountPulse(host: HTMLElement, knobs: HTMLElement, pulse: Euclide
     const count = pulse.settings.steps;
     const step = pulse.currentStep;
     const position = step === undefined ? -1 : (step % count + count) % count;
-    const impulse = reduced.matches ? 0 : Math.max(0, 1 - (now - changedAt) / 150);
+    const impulse = reduced.matches ? 0 : Math.max(0, 1 - (now - changedAt) / 120);
     PULSE_RINGS.forEach((ring, index) => {
       const radius = radii[index];
       const muted = pulse.isMuted(ring);

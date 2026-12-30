@@ -1,3 +1,4 @@
+import { attack, prepareFeedback } from './attack-feedback.ts';
 import {
   ROWS, STRING_COUNT, DEFAULT_VELOCITY, Instrument, nameOfPitch,
   type ModuleKind, type PlayingInput, type PlayingWindow, type SharedHarmony,
@@ -11,6 +12,8 @@ import { mountPulse } from './pulse-ui.ts';
 type Dispatch = (input: PlayingInput, audioDelay?: number) => void;
 type Action = (id: string) => PlayingInput;
 type ModuleView = {
+  hit?: (input: PlayingInput, delay?: number) => void;
+  arpAttack?: (note: number) => void;
   releaseInputs: () => void;
   refresh: () => void;
 };
@@ -77,25 +80,41 @@ export function mountPlayingWindow(
   }
   const arpControls = arp && mountArpControls(toolbar, arp, syncArps, releaseInputs);
   let current = initial;
+  const arpSources = new Map<number, number>();
   let view = mount(initial);
 
   function dispatch(input: PlayingInput, delay?: number): void {
     const previousHarmony = instrument.harmony;
     const events = instrument.dispatch(input);
     if (current === 'harp' && arp?.armed) {
+      if (input.type === 'string') {
+        for (const event of events) {
+          if (event.type === 'noteOn') arpSources.set(event.note, input.string);
+        }
+      }
       if (events.length) arp.handleNotes(events);
       syncArps();
-    } else play(events, delay);
+    } else {
+      play(events, delay);
+      if (events.some(event => event.type === 'noteOn')) view.hit?.(input, delay);
+    }
     if (instrument.harmony !== previousHarmony) onHarmonyChange();
   }
 
   function mount(kind: ModuleKind): ModuleView {
+    arpSources.clear();
     picker?.showCurrent(kind);
     host.dataset.module = kind;
     if (arpControls) arpControls.element.hidden = kind !== 'harp';
     if (kind === 'harp') {
       const harp = mountHarp(content, knobs, instrument, dispatch);
       return {
+        hit: harp.hit,
+        arpAttack(note) {
+          const source = arp?.sourceNote(note);
+          const index = source === undefined ? undefined : arpSources.get(source);
+          if (index !== undefined) harp.arpAttack?.(index);
+        },
         releaseInputs() { arpControls?.releaseInputs(); harp.releaseInputs(); },
         refresh() { arpControls?.refresh(); harp.refresh(); },
       };
@@ -132,7 +151,7 @@ export function mountPlayingWindow(
     view.releaseInputs();
   }
 
-  return { silence, releaseInputs, refresh: () => view.refresh() };
+  return { silence, arpAttack: note => view.arpAttack?.(note), releaseInputs, refresh: () => view.refresh() };
 }
 
 function mountArpControls(
@@ -296,11 +315,13 @@ function mountChords(
       const name = document.createElement('span');
       if (column === 0) button.dataset.rowLabel = label;
       button.append(name);
+      prepareFeedback(button);
       matrix.append(button);
       keys.push({ button, name, row: mask, column, suffix: label === 'Maj' ? '' : label === 'Min' ? 'm' : '7' });
       controls.bind(button, id => ({ type: 'down', id, control: { kind: 'chord', row: mask, column } }));
     });
   }
+  prepareFeedback(sharp);
   controls.bind(sharp, id => ({ type: 'down', id, control: { kind: 'sharp' } }));
   hold.addEventListener('click', () => {
     if (instrument.hold) controls.releaseInputs();
@@ -316,6 +337,13 @@ function mountChords(
   refresh();
   return {
     refresh,
+    hit(input) {
+      if (input.type === 'down' && input.control.kind === 'sharp') attack(sharp);
+      const current = instrument.harmony;
+      for (const key of keys) {
+        if (current.column === key.column && (current.mask & key.row)) attack(key.button);
+      }
+    },
     releaseInputs() {
       controls.releaseInputs();
       cancelKnobs();
@@ -425,6 +453,7 @@ function mountHarp(
     label.append(name, octave);
     button.append(label);
     pitches.push({ name, octave });
+    prepareFeedback(button);
     harp.append(button);
     strings.push(button);
     controls.bind(button, id => ({ type: 'string', id, string: index }), false);
@@ -444,5 +473,13 @@ function mountHarp(
     }
   }
 
-  return { refresh, releaseInputs };
+  return {
+    refresh, releaseInputs,
+    hit(input, delay) {
+      if (input.type === 'string') attack(strings[input.string], delay);
+    },
+    arpAttack(index) {
+      attack(strings[index]);
+    },
+  };
 }

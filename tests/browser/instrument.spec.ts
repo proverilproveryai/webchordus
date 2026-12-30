@@ -1027,6 +1027,46 @@ async function connectMidi(page: Page) {
   await expect(page.locator('#midi-output')).toHaveValue('midi-test');
 }
 
+test('Tablet header keeps tempo ink centered and fits one row', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.addInitScript(() => Object.defineProperties(document, {
+    fullscreenEnabled: { value: false }, webkitFullscreenEnabled: { value: false },
+  }));
+  await open(page);
+  await page.locator('#instrument-pads-view').click();
+  await page.locator('[data-pad-mode="chord"]').click();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[1024,768], [1080,575], [1133,744], [1194,834]]) {
+    await page.setViewportSize({ width, height });
+    const buttons = await page.locator('.masthead button:visible').evaluateAll(nodes =>
+      nodes.map(n => n.getBoundingClientRect()));
+    expect(Math.max(...buttons.map(r => r.right))).toBeLessThanOrEqual(width);
+    expect(Math.max(...buttons.map(r => r.top)) - Math.min(...buttons.map(r => r.top))).toBeLessThan(4);
+  }
+  for (const bpm of [60,99,100,120,180]) {
+    await page.locator('#transport-tempo').click();
+    await page.locator('#transport-bpm').fill(String(bpm));
+    await page.locator('#transport-bpm').press('Enter');
+    await expect(page.locator('#transport-tempo')).toHaveAttribute('data-bpm', String(bpm));
+    const error = await page.locator('canvas.tempo-digits').evaluate((canvas: HTMLCanvasElement) => {
+      const { width, height } = canvas;
+      const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+      const xs = [], ys = [];
+      for (let i = 0; i < width * height; i++) {
+        if (pixels[4*i+3] < 100) continue;
+        xs.push(i % width);
+        ys.push(Math.floor(i / width));
+      }
+      const ring = document.querySelector('#transport-tempo')!.getBoundingClientRect();
+      const digits = canvas.getBoundingClientRect();
+      const center = (a: number[]) => (Math.min(...a) + Math.max(...a) + 1) / 2;
+      return Math.max(Math.abs(digits.left + center(xs)*digits.width/width - ring.left - ring.width/2),
+        Math.abs(digits.top + center(ys)*digits.height/height - ring.top - ring.height/2));
+    });
+    expect(error).toBeLessThanOrEqual(.5);
+  }
+});
+
 test('Padboard keeps the rhythm encoder and mode position with MIDI and reduced height', async ({ page }) => {
   await page.setViewportSize({ width: 1133, height: 744 });
   await page.addInitScript(() => Object.defineProperties(document, {
@@ -1057,7 +1097,12 @@ test('Padboard keeps the rhythm encoder and mode position with MIDI and reduced 
           const result = tools.scrollHeight > tools.clientHeight + 1 || tools.scrollWidth > tools.clientWidth + 1
             ? ['scroll'] : [];
           const readout = board.querySelector('#padboard-rhythm-value')!;
-          if (readout.getBoundingClientRect().width > readout.parentElement!.clientWidth) result.push('rhythm');
+          const ring = board.querySelector('.padboard-encoder svg')!.getBoundingClientRect();
+          const field = board.querySelector('.padboard-encoder')!.getBoundingClientRect();
+          const text = readout.getBoundingClientRect();
+          if (text.right > field.right || (text.left < ring.right && text.width > ring.width * .63)) {
+            result.push('rhythm');
+          }
           for (const el of board.querySelectorAll('button, .knob-control, #padboard-depth')) {
             const box = el.getBoundingClientRect();
             if (!box.width) continue;
@@ -1074,11 +1119,11 @@ test('Padboard keeps the rhythm encoder and mode position with MIDI and reduced 
   }
 });
 
-test('Padboard sends identical MIDI in all four banks and releases before remapping', async ({ page }) => {
+test('Padboard keeps all 64 pitches and uses the first 16 in 4×4', async ({ page }) => {
   await connectMidi(page);
   await page.locator('#padboard-channel').selectOption('10');
   await page.locator('#instrument-pads-view').click();
-  const banks = page.locator('.padboard-banks button');
+  await expect(page.locator('.padboard-banks')).toHaveCount(0);
   const scan = () => page.locator('.padboard-pad:visible').evaluateAll(nodes => {
     const packets = (window as Window & { packets: number[][] }).packets;
     const start = packets.length;
@@ -1096,28 +1141,23 @@ test('Padboard sends identical MIDI in all four banks and releases before remapp
   expect(full).toHaveLength(128);
   await page.locator('[data-pad-layout="bank"]').click();
   for (let bank = 0; bank < 4; bank++) {
-    await banks.nth(bank).click();
-    const local = await scan();
-    expect(local).toEqual(pairs(Array.from({ length: 16 }, (_, i) => 36 + bank * 16 + i)));
+    const local = pairs(Array.from({ length: 16 }, (_, i) => 36 + bank * 16 + i));
+    if (bank === 0) expect(await scan()).toEqual(local);
     for (let row = 0; row < 4; row++) {
       const offset = Math.floor(bank / 2) * 64 + bank % 2 * 8 + row * 16;
       expect(local.slice(row * 8, row * 8 + 8)).toEqual(full.slice(offset, offset + 8));
     }
   }
   const up = page.locator('#padboard-octave-up');
-  for (const [control, note] of [[banks.first(), 84], [up, 36]] as const) {
-    await page.locator('.padboard-matrix-pads button').nth(12).hover();
-    await page.mouse.down();
-    await control.evaluate(el => (el as HTMLButtonElement).click());
-    await page.mouse.up();
-    expect(await page.evaluate(() => (window as Window & { packets: number[][] }).packets
-      .slice(-2).map(p => p.slice(0, 2)))).toEqual(pairs([note]));
-  }
+  await page.locator('[data-pad="56"]').hover();
+  await page.mouse.down();
+  await up.evaluate(el => (el as HTMLButtonElement).click());
+  await page.mouse.up();
+  expect(await page.evaluate(() => (window as Window & { packets: number[][] }).packets
+    .slice(-2).map(p => p.slice(0, 2)))).toEqual(pairs([36]));
   expect(await scan()).toEqual(pairs(Array.from({ length: 16 }, (_, i) => 48 + i)));
-  await banks.last().click();
   for (let i = 0; i < 6; i++) await up.click();
-  await expect(banks.first()).toHaveAttribute('aria-pressed', 'true');
-  await expect(banks.last()).toBeDisabled();
+  await expect(up).toBeDisabled();
   expect(await scan()).toEqual(pairs([120, 121, 122, 123, 124, 125, 126, 127]));
 });
 
@@ -1167,10 +1207,23 @@ test('Padboard retains rhythm choices and confirms variation only with depth', a
   const variation = page.locator('#padboard-reseed');
   await expect(variation).toBeDisabled();
   await page.locator('[data-pad-velocity="1"]').click();
+  const previews = () => page.locator('.padboard-velocity path').evaluateAll(paths =>
+    paths.map(path => path.getAttribute('d')));
+  const before = await previews();
+  expect(new Set(before).size).toBe(3);
+  const retrigger = page.locator('#padboard-retrigger-toggle');
+  await expect(retrigger).toContainText('OFF');
   await variation.click();
+  const after = await previews();
+  expect(after[0]).toEqual(before[0]);
+  expect(after[1]).not.toEqual(before[1]);
+  await retrigger.click();
+  await expect(retrigger).toContainText('ON');
+  await expect(value).toHaveText('3–3–2–3–2–3');
   await expect(variation).toHaveText('Готово ✓');
   await expect(variation).toHaveText('Вариация');
   await page.locator('#padboard-depth').press('Home');
+  expect(new Set(await previews()).size).toBe(1);
   await expect(variation).toBeDisabled();
 });
 
@@ -1198,13 +1251,7 @@ test('Padboard shared encoder steps while another finger holds a transposed chor
   test.skip(browserName !== 'chromium');
   await connectMidi(page);
   await page.locator('#instrument-pads-view').click();
-  const banks = page.locator('.padboard-banks button');
-  const boxes = await banks.evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect()));
-  expect(boxes[0].y).toBeGreaterThan(boxes[2].y);
-  expect(boxes[1].x).toBeGreaterThan(boxes[0].x);
-  await banks.nth(2).click();
-  await expect(page.locator('#bank-name')).toHaveText('Банк C');
-  await expect(page.locator('[data-pad-layout="bank"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-pad-layout="bank"]').click();
   await page.locator('#padboard-retrigger-toggle').click();
   await page.locator('[data-pad-velocity="1"]').click();
   await page.locator('[data-pad-mode="chord"]').click();
@@ -2166,4 +2213,80 @@ test('interrupted chord gestures balance MIDI notes and allow immediate replay',
     expect(notes(144).length).toBeGreaterThan(0);
     expect(notes(128)).toEqual(notes(144));
   }
+});
+
+test('Attack feedback follows Retrigger 1/64 and stops after release', async ({ page }) => {
+  await connectMidi(page);
+  await page.locator('#instrument-pads-view').click();
+  await page.locator('#padboard-retrigger-toggle').click();
+  const rhythm = page.locator('#padboard-rhythm');
+  await rhythm.press('ArrowUp');
+  await rhythm.press('ArrowUp');
+  await expect(page.locator('#padboard-rhythm-value')).toHaveText('1/64');
+  await page.locator('#transport-toggle').click();
+  const pad = page.locator('[data-pad="56"]');
+  const layer = pad.locator('.attack-feedback');
+  await layer.evaluate(el => {
+    let last = 0;
+    new MutationObserver(() => {
+      const value = Number((el as HTMLElement).style.opacity);
+      if (value > last) el.setAttribute('data-peaks', String(Number(el.getAttribute('data-peaks')) + 1));
+      last = value;
+    }).observe(el, { attributes: true, attributeFilter: ['style'] });
+  });
+  await pad.hover();
+  await page.mouse.down();
+  await expect.poll(async () => Number(await layer.getAttribute('data-peaks'))).toBeGreaterThan(2);
+  await expect(layer).toHaveCount(1);
+  await page.mouse.up();
+  await expect(layer).toHaveCSS('opacity', '0');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const peaks = await layer.getAttribute('data-peaks');
+  await pad.hover();
+  await page.mouse.down();
+  await expect(pad).toHaveAttribute('data-pressed', '');
+  const count = () => page.evaluate(() => (window as any).packets.filter((p: number[]) => p[0] === 144).length);
+  const before = await count();
+  await expect.poll(count).toBeGreaterThan(before + 3);
+  await expect(layer).toHaveAttribute('data-peaks', peaks!);
+  await page.mouse.up();
+});
+
+test('Attack feedback tracks slides, shared touches and cancellation', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium');
+  await connectMidi(page);
+  await page.locator('#instrument-pads-view').click();
+  const client = await page.context().newCDPSession(page);
+  const point = async (position: number, id: number) => {
+    const box = (await page.locator('[data-pad="' + position + '"]').boundingBox())!;
+    return { x: box.x + box.width / 2 + id, y: box.y + box.height / 2, id };
+  };
+  const stationary = await point(56, 1);
+  const moving = await point(56, 2);
+  const target = await point(59, 2);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stationary, moving] });
+  await expect(page.locator('[data-pad][data-pressed]')).toHaveCount(1);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [stationary, target] });
+  await expect(page.locator('[data-pad][data-pressed]')).toHaveCount(2);
+  await expect(page.locator('[data-pad] .attack-feedback[style]')).toHaveCount(4);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect(page.locator('[data-pad][data-pressed]')).toHaveCount(0);
+  const packets: number[][] = await page.evaluate(() => (window as any).packets);
+  expect(packets.filter(p => p[0] === 144)).toHaveLength(4);
+  expect(packets.filter(p => p[0] === 128)).toHaveLength(4);
+});
+
+test('Attack feedback follows chords, harp and latched Arp', async ({ page }) => {
+  await open(page);
+  const key = page.locator('.key').nth(2);
+  await key.click();
+  await expect(key.locator('.attack-feedback')).toHaveAttribute('style', /opacity/);
+  const string = page.locator('.string').nth(2);
+  await string.click();
+  await expect(string.locator('.attack-feedback')).toHaveAttribute('style', /opacity/);
+  await armHarpArp(page);
+  const first = page.locator('.string .attack-feedback').first();
+  await expect(first).not.toHaveAttribute('style', /opacity/);
+  await page.locator('#transport-toggle').click();
+  await expect(first).toHaveAttribute('style', /opacity/);
 });

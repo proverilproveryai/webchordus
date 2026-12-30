@@ -1,3 +1,5 @@
+import { attack, prepareFeedback } from './attack-feedback.ts';
+import { drawRhythm, velocityPreviews } from './pad-graphics.ts';
 import { MODES, nameOfPitch, type ScaleMode } from './instrument.ts';
 import { createKnob } from './module-knobs.ts';
 import { rhythmFamilies, rhythmNames } from './pad-rhythms.ts';
@@ -63,23 +65,6 @@ export function mountPadboard(
   );
   const layoutControls = panel.querySelector<HTMLElement>('.padboard-layout')!;
   const layoutButtons = layoutControls.querySelectorAll<HTMLButtonElement>('[data-pad-layout]');
-  const bankControls = panel.querySelector<HTMLElement>('.padboard-banks')!;
-  const bankName = panel.querySelector<HTMLElement>('#bank-name')!;
-  const bankRange = panel.querySelector<HTMLOutputElement>('#bank-range')!;
-  const bankButtons = bankOrder.map((matrix, index) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.addEventListener('click', () => {
-      if (singleBank && bank === matrix) return;
-      release();
-      singleBank = true;
-      bank = matrix;
-      layout();
-    });
-    button.textContent = 'ABCD'[index];
-    bankControls.append(button);
-    return { button, matrix };
-  });
   const modeButtons = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-pad-mode]'));
   const chordTools = panel.querySelector<HTMLElement>('#padboard-chord-octave')!;
   const octave = createKnob({
@@ -95,12 +80,14 @@ export function mountPadboard(
   const rhythmValue = panel.querySelector<HTMLOutputElement>('#padboard-rhythm-value')!;
   const rhythm = panel.querySelector<HTMLInputElement>('#padboard-rhythm')!;
   const encoder = panel.querySelector<HTMLElement>('.padboard-encoder')!;
-  const dial = encoder.querySelector<HTMLElement>('.knob-dial')!;
+  const dial = encoder.querySelector('svg')!;
+  const toggleState = toggleRetrigger.querySelector('span')!;
   const rhythmIndex = encoder.querySelector<HTMLElement>('#rhythm-index')!;
   const families = panel.querySelectorAll<HTMLButtonElement>('.padboard-families button');
   let family = 0;
   const choices = [defaultRetrigger.rhythm, 7, 8];
   const velocities = panel.querySelectorAll<HTMLButtonElement>('[data-pad-velocity]');
+  const updatePreviews = velocityPreviews(velocities);
   const depth = panel.querySelector<HTMLInputElement>('#padboard-depth')!;
   const depthValue = panel.querySelector<HTMLOutputElement>('#padboard-depth-value')!;
   const reseed = panel.querySelector<HTMLButtonElement>('#padboard-reseed')!;
@@ -109,7 +96,6 @@ export function mountPadboard(
   let lastSent = -Infinity;
   let mode: PadMode = 'drum';
   let singleBank = false;
-  let bank = bankOrder[0];
   let drumOctave = 1;
   let tonic = 0;
   let scale: ScaleMode = 'ionian';
@@ -129,7 +115,6 @@ export function mountPadboard(
     const root = document.createElement('section');
     root.className = 'padboard-matrix';
     const range = document.createElement('h3');
-    range.dataset.bank = 'ABCD'[bankOrder.indexOf(index)];
     range.id = 'padboard-matrix-range-' + index;
     root.setAttribute('aria-labelledby', range.id);
     const cells = document.createElement('div');
@@ -154,7 +139,7 @@ export function mountPadboard(
         const cells = matrices[matrixOf(position)].cells;
         if (button.parentElement !== cells) cells.append(button);
       }
-      grid.replaceChildren(...(bankView ? [matrices[bank].root] : matrices.map(matrix => matrix.root)));
+      grid.replaceChildren(...(bankView ? [matrices[bankOrder[0]].root] : matrices.map(matrix => matrix.root)));
     } else {
       grid.replaceChildren(...pads);
     }
@@ -173,11 +158,6 @@ export function mountPadboard(
       octaveLabel.value = 'C' + drumOctave;
       octaveDown.disabled = drumOctave === drumMinOctave;
       octaveUp.disabled = drumOctave === drumMaxOctave;
-      const outOfRange = (index: number) => matrixStart(index, drumOctave) > 127;
-      if (singleBank && outOfRange(bank)) {
-        bank = bankOrder[0]; // The lowest bank always has at least one playable pitch.
-        grid.replaceChildren(matrices[bank].root);
-      }
       matrices.forEach(({ root, range }, index) => {
         const start = matrixStart(index, drumOctave);
         range.textContent = start <= 127 ? noteWithOctave(start) + '–' + noteWithOctave(Math.min(start + 15, 127)) : 'За пределами MIDI';
@@ -185,20 +165,11 @@ export function mountPadboard(
         root.style.setProperty('--drum-octave-color', drumColors[color]);
         root.toggleAttribute('data-out-of-range', start > 127);
       });
-      bankName.textContent = singleBank ? 'Банк ' + 'ABCD'[bankOrder.indexOf(bank)] : 'Все банки';
-      const first = matrixStart(bankOrder[0], drumOctave);
-      bankRange.value = singleBank ? matrices[bank].range.textContent!
-        : noteWithOctave(first) + '–' + noteWithOctave(Math.min(127, first + 63));
-      for (const { button, matrix } of bankButtons) {
-        const range = matrices[matrix].range.textContent!;
-        button.setAttribute('aria-label', 'Банк ' + button.textContent + ' · ' + range);
-        button.setAttribute('aria-pressed', String(singleBank && bank === matrix));
-        button.disabled = outOfRange(matrix);
-      }
     }
     for (const [position, button] of pads.entries()) {
       const { text, degree, pitches } = labels[position];
       button.textContent = drum ? '' : text;
+      prepareFeedback(button);
       button.disabled = pitches.length === 0;
       button.toggleAttribute('data-chord', !drum && pitches.length > 1);
       button.toggleAttribute('data-tonic', !drum && pitches.length === 1 && pitches[0] % 12 === tonic);
@@ -336,6 +307,7 @@ export function mountPadboard(
 
   function showRetrigger(): void {
     toggleRetrigger.setAttribute('aria-pressed', String(settings.enabled));
+    toggleState.textContent = settings.enabled ? 'ON' : 'OFF';
     choices[family] = settings.rhythm;
     rhythmValue.value = rhythmNames[settings.rhythm];
     families.forEach((button, i) => button.setAttribute('aria-pressed', String(i === family)));
@@ -345,7 +317,8 @@ export function mountPadboard(
     rhythm.value = String(index);
     rhythm.setAttribute('aria-valuetext', rhythmValue.value);
     rhythmIndex.textContent = (index + 1) + ' / ' + ids.length;
-    dial.style.setProperty('--angle', (-135 + 270 * index / (ids.length - 1)) + 'deg');
+    drawRhythm(dial, settings.rhythm);
+    updatePreviews(settings);
     for (const button of velocities) {
       button.setAttribute('aria-pressed', String(Number(button.dataset.padVelocity) === settings.velocity));
     }
@@ -501,7 +474,9 @@ export function mountPadboard(
   }
   layout();
 
+  const byNumber = new Map(pads.map((button, index) => [numberOf(index), button]));
   return {
+    attack: (pad: number) => attack(byNumber.get(pad)!),
     release,
     setScale(root: number, next: ScaleMode) {
       if (mode === 'chord') release();

@@ -52,6 +52,14 @@ export class Arpeggiator {
   }
 
   get armed(): boolean { return this.enabled; }
+  // Match octave-expanded steps to a note in the current held/latched set.
+  sourceNote(pitch: number): number | undefined {
+    for (let octave = 0; octave < this.settings.octaves; octave++) {
+      const note = pitch - octave * 12;
+      if (this.notes.includes(note)) return note;
+    }
+  }
+
   get hasNotes(): boolean { return this.notes.length > 0; }
   get hold(): boolean { return this.holdEnabled; }
 

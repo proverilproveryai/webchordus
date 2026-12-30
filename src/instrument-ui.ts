@@ -90,6 +90,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   const { midi, transport } = browser;
   const webPads = application.hasAttribute('data-web-pads') ? new WebPads(midi, transport, runArps) : undefined;
   const padboard = webPads ? mountPadboard(application, silence, webPads.playPad, webPads.configureRetrigger) : undefined;
+  if (webPads) webPads.onAttack = padboard?.attack;
   if (transport instanceof InternalTransport) application.dataset.clock = 'internal';
   const sequenceOutput = {
     scheduleAudio: synth.scheduleNote.bind(synth),
@@ -99,7 +100,10 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     },
   };
   const arp = new Arpeggiator('lower', sequenceOutput,
-    observer && (step => publish({ type: 'arp', ...step })));
+    step => {
+      lower.arpAttack?.(step.note);
+      if (observer) publish({ type: 'arp', ...step });
+    });
   const pulse = new EuclideanPulse('lower', sequenceOutput);
   pulse.setHarmony(harmony.current.chord);
   const windows = {
