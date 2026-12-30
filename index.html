@@ -236,44 +236,53 @@
         aria-controls="panel-chords panel-visual lower-window" aria-pressed="true" title="Нотный стан"><span class="icon-staff" aria-hidden="true"></span></button>
     </div>
     <section id="padboard" aria-labelledby="padboard-heading" hidden>
-      <header class="padboard-header">
-        <h2 id="padboard-heading">Padboard</h2>
-        <div class="segments padboard-mode" role="group" aria-label="Режим Padboard">
-          <button type="button" data-pad-mode="drum" aria-pressed="true">Drum</button>
-          <button type="button" data-pad-mode="chord" aria-pressed="false">Chord</button>
-        </div>
-        <div id="padboard-chord-octave" hidden></div>
-        <div class="padboard-drum-tools">
-          <div class="segments padboard-layout" role="group" aria-label="Раскладка Drum">
-            <button type="button" data-pad-layout="all" aria-pressed="true">Все пэды</button>
-            <button type="button" data-pad-layout="bank" aria-pressed="false">4×4</button>
-          </div>
-          <div class="padboard-transpose" role="group" aria-label="Транспонирование Drum">
-            <button type="button" id="padboard-octave-down" aria-label="Октава ниже">←</button>
-            <output id="padboard-octave" aria-label="Начальная октава Drum">C1</output>
-            <button type="button" id="padboard-octave-up" aria-label="Октава выше">→</button>
-          </div>
-        </div>
-      </header>
-      <div class="padboard-banks" role="group" aria-label="Банки Drum" hidden></div>
       <div class="padboard-body">
         <div class="padboard-stage">
           <div class="padboard-grid" role="group" aria-label="Пэды Padboard"></div>
         </div>
-        <div class="padboard-retrigger" role="group" aria-label="Ретриг Drum">
-          <div class="segments padboard-families" role="group" aria-label="Тип ритма">
-            <button type="button">Деления</button>
-            <button type="button">Группы</button>
-            <button type="button">Рисунки</button>
-          </div>
-          <div class="padboard-rhythm-strip">
-            <input id="padboard-rhythm" type="range" min="0" max="6" step="1" value="2" aria-label="Ритм ретрига">
-            <div class="padboard-rhythm-ticks" aria-hidden="true"></div>
-          </div>
-          <div class="padboard-retrigger-controls">
-            <div class="padboard-rhythm-heading">
-              <button type="button" id="padboard-retrigger-toggle" aria-pressed="false">Ретриг</button>
-              <output id="padboard-rhythm-value" for="padboard-rhythm">1/16</output>
+        <div class="padboard-tools">
+          <section class="padboard-layout-tools" aria-labelledby="pad-layout-title">
+            <div class="padboard-title">
+              <h3 id="pad-layout-title">Layout</h3>
+              <h2 id="padboard-heading">Padboard</h2>
+            </div>
+            <div class="segments padboard-mode" role="group" aria-label="Режим Padboard">
+              <button type="button" data-pad-mode="drum" aria-pressed="true">Drum</button>
+              <button type="button" data-pad-mode="chord" aria-pressed="false">Chord</button>
+            </div>
+            <div id="padboard-chord-octave" hidden></div>
+            <div class="padboard-map">
+              <div class="segments padboard-layout" role="group" aria-label="Раскладка Drum">
+                <button type="button" data-pad-layout="all" aria-pressed="true">8×8</button>
+                <button type="button" data-pad-layout="bank" aria-pressed="false">4×4</button>
+              </div>
+              <div class="padboard-transpose" role="group" aria-label="Транспонирование Drum">
+                <button type="button" id="padboard-octave-down" aria-label="Октава ниже">−</button>
+                <output id="padboard-octave" aria-label="Начальная октава Drum">C1</output>
+                <button type="button" id="padboard-octave-up" aria-label="Октава выше">+</button>
+              </div>
+              <div class="padboard-banks" role="group" aria-label="Банки Drum"></div>
+              <div class="padboard-range"><strong id="bank-name"></strong><output id="bank-range"></output></div>
+            </div>
+          </section>
+          <section class="padboard-performance" aria-labelledby="pad-performance-title">
+            <div class="padboard-retrigger">
+              <div class="padboard-title">
+                <h3 id="pad-performance-title">Performance</h3>
+                <button type="button" id="padboard-retrigger-toggle" aria-pressed="false">Ретриг</button>
+              </div>
+              <div class="segments padboard-families" role="group" aria-label="Тип ритма">
+                <button type="button">Деления</button>
+                <button type="button">Группы</button>
+                <button type="button">Рисунки</button>
+              </div>
+              <div class="padboard-encoder">
+                <div class="knob-control">
+                  <input id="padboard-rhythm" type="range" min="0" step="1" aria-label="Ритм ретрига" aria-orientation="vertical">
+                  <span class="knob-dial" aria-hidden="true"></span>
+                </div>
+                <div><output id="padboard-rhythm-value" for="padboard-rhythm"></output><span id="rhythm-index"></span></div>
+              </div>
             </div>
             <div class="padboard-dynamics" role="group" aria-label="Динамика ретрига">
               <div class="segments padboard-velocity">
@@ -288,7 +297,7 @@
               </label>
               <button type="button" id="padboard-reseed" aria-label="Новая вариация силы ударов">Вариация</button>
             </div>
-          </div>
+          </section>
         </div>
       </div>
     </section>

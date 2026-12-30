@@ -1,6 +1,6 @@
 import { MODES, nameOfPitch, type ScaleMode } from './instrument.ts';
 import { createKnob } from './module-knobs.ts';
-import { cycles, rhythmFamilies, rhythmNames } from './pad-rhythms.ts';
+import { rhythmFamilies, rhythmNames } from './pad-rhythms.ts';
 
 type PadMode = 'drum' | 'chord';
 export type PadAction = { pad: number } & (
@@ -64,15 +64,19 @@ export function mountPadboard(
   const layoutControls = panel.querySelector<HTMLElement>('.padboard-layout')!;
   const layoutButtons = layoutControls.querySelectorAll<HTMLButtonElement>('[data-pad-layout]');
   const bankControls = panel.querySelector<HTMLElement>('.padboard-banks')!;
-  const bankButtons = bankOrder.map(matrix => {
+  const bankName = panel.querySelector<HTMLElement>('#bank-name')!;
+  const bankRange = panel.querySelector<HTMLOutputElement>('#bank-range')!;
+  const bankButtons = bankOrder.map((matrix, index) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.addEventListener('click', () => {
-      if (bank === matrix) return;
+      if (singleBank && bank === matrix) return;
       release();
+      singleBank = true;
       bank = matrix;
       layout();
     });
+    button.textContent = 'ABCD'[index];
     bankControls.append(button);
     return { button, matrix };
   });
@@ -83,15 +87,16 @@ export function mountPadboard(
     format: value => value > 0 ? '+' + value : String(value),
   }, 0, () => {}); // Read once per attack so held voices retain their original pitches.
   chordTools.append(octave.element);
-  const drumTools = panel.querySelector<HTMLElement>('.padboard-drum-tools')!;
+  const drumTools = panel.querySelector<HTMLElement>('.padboard-map')!;
   const octaveLabel = panel.querySelector<HTMLOutputElement>('#padboard-octave')!;
   const octaveDown = panel.querySelector<HTMLButtonElement>('#padboard-octave-down')!;
   const octaveUp = panel.querySelector<HTMLButtonElement>('#padboard-octave-up')!;
-  const retrigger = panel.querySelector<HTMLElement>('.padboard-retrigger')!;
   const toggleRetrigger = panel.querySelector<HTMLButtonElement>('#padboard-retrigger-toggle')!;
-  const rhythm = panel.querySelector<HTMLInputElement>('#padboard-rhythm')!;
   const rhythmValue = panel.querySelector<HTMLOutputElement>('#padboard-rhythm-value')!;
-  const tickStrip = panel.querySelector<HTMLElement>('.padboard-rhythm-ticks')!;
+  const rhythm = panel.querySelector<HTMLInputElement>('#padboard-rhythm')!;
+  const encoder = panel.querySelector<HTMLElement>('.padboard-encoder')!;
+  const dial = encoder.querySelector<HTMLElement>('.knob-dial')!;
+  const rhythmIndex = encoder.querySelector<HTMLElement>('#rhythm-index')!;
   const families = panel.querySelectorAll<HTMLButtonElement>('.padboard-families button');
   let family = 0;
   const choices = [defaultRetrigger.rhythm, 7, 8];
@@ -124,6 +129,7 @@ export function mountPadboard(
     const root = document.createElement('section');
     root.className = 'padboard-matrix';
     const range = document.createElement('h3');
+    range.dataset.bank = 'ABCD'[bankOrder.indexOf(index)];
     range.id = 'padboard-matrix-range-' + index;
     root.setAttribute('aria-labelledby', range.id);
     const cells = document.createElement('div');
@@ -138,10 +144,7 @@ export function mountPadboard(
     const bankView = mode === 'drum' && singleBank;
     chordTools.hidden = mode !== 'chord';
     drumTools.hidden = mode !== 'drum';
-    retrigger.hidden = mode !== 'drum';
-    rhythm.setAttribute('aria-orientation', bankView ? 'horizontal' : 'vertical');
     application.toggleAttribute('data-padboard-drum', !panel.hidden && mode === 'drum');
-    bankControls.hidden = !bankView;
     panel.toggleAttribute('data-single-bank', bankView);
     for (const button of layoutButtons) {
       button.setAttribute('aria-pressed', String((button.dataset.padLayout === 'bank') === singleBank));
@@ -182,9 +185,14 @@ export function mountPadboard(
         root.style.setProperty('--drum-octave-color', drumColors[color]);
         root.toggleAttribute('data-out-of-range', start > 127);
       });
+      bankName.textContent = singleBank ? 'Банк ' + 'ABCD'[bankOrder.indexOf(bank)] : 'Все банки';
+      const first = matrixStart(bankOrder[0], drumOctave);
+      bankRange.value = singleBank ? matrices[bank].range.textContent!
+        : noteWithOctave(first) + '–' + noteWithOctave(Math.min(127, first + 63));
       for (const { button, matrix } of bankButtons) {
-        button.textContent = matrices[matrix].range.textContent;
-        button.setAttribute('aria-pressed', String(bank === matrix));
+        const range = matrices[matrix].range.textContent!;
+        button.setAttribute('aria-label', 'Банк ' + button.textContent + ' · ' + range);
+        button.setAttribute('aria-pressed', String(singleBank && bank === matrix));
         button.disabled = outOfRange(matrix);
       }
     }
@@ -192,6 +200,7 @@ export function mountPadboard(
       const { text, degree, pitches } = labels[position];
       button.textContent = drum ? '' : text;
       button.disabled = pitches.length === 0;
+      button.toggleAttribute('data-chord', !drum && pitches.length > 1);
       button.toggleAttribute('data-tonic', !drum && pitches.length === 1 && pitches[0] % 12 === tonic);
       if (degree) {
         const label = document.createElement('span');
@@ -237,6 +246,7 @@ export function mountPadboard(
   }
 
   function release(): void {
+    cancelEncoder();
     octave.cancelDrag();
     for (const pointer of pointers.keys()) endPointer(pointer);
     for (const key of held.keys()) releaseInput(key);
@@ -287,31 +297,55 @@ export function mountPadboard(
   grid.addEventListener('contextmenu', event => event.preventDefault());
   grid.addEventListener('touchmove', event => { if (event.cancelable) event.preventDefault(); }, { passive: false });
 
-  function setFamily(index: number): void {
-    family = index;
-    families.forEach((button, i) => button.setAttribute('aria-pressed', String(i === family)));
-    const ids = rhythmFamilies[family];
-    rhythm.max = String(ids.length - 1);
-    tickStrip.replaceChildren(...ids.map((id, i) => {
-      const tick = document.createElement('span');
-      tick.textContent = family === 1 ? String(cycles.get(id)!.length)
-        : family === 2 ? ['↗', '↔'][i] : rhythmNames[id];
-      return tick;
-    }));
+  let drag: { pointer: number; y: number } | undefined;
+  function cancelEncoder() {
+    if (!drag) return;
+    const { pointer } = drag;
+    drag = undefined;
+    if (encoder.hasPointerCapture(pointer)) encoder.releasePointerCapture(pointer);
   }
   families.forEach((button, index) => button.addEventListener('click', () => {
-    setFamily(index);
+    cancelEncoder();
+    family = index;
     changeRetrigger({ rhythm: choices[index] });
   }));
-  setFamily(0);
+  function selectRhythm(index: number) {
+    const id = rhythmFamilies[family][index];
+    if (id !== undefined && id !== settings.rhythm) changeRetrigger({ rhythm: id });
+  }
+  rhythm.addEventListener('input', () => selectRhythm(rhythm.valueAsNumber));
+  encoder.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || drag) return;
+    event.preventDefault();
+    encoder.setPointerCapture(event.pointerId);
+    drag = { pointer: event.pointerId, y: event.clientY };
+  });
+  encoder.addEventListener('pointermove', event => {
+    if (event.pointerId !== drag?.pointer) return;
+    const delta = drag.y - event.clientY;
+    // A fresh threshold after each detent prevents jitter and catch-up jumps.
+    if (Math.abs(delta) < 20) return;
+    drag.y = event.clientY;
+    selectRhythm(rhythm.valueAsNumber + Math.sign(delta));
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    encoder.addEventListener(type, event => {
+      if (event.pointerId === drag?.pointer) cancelEncoder();
+    });
+  }
 
   function showRetrigger(): void {
     toggleRetrigger.setAttribute('aria-pressed', String(settings.enabled));
     choices[family] = settings.rhythm;
-    rhythm.value = String(rhythmFamilies[family].indexOf(settings.rhythm));
     rhythmValue.value = rhythmNames[settings.rhythm];
+    families.forEach((button, i) => button.setAttribute('aria-pressed', String(i === family)));
+    const ids = rhythmFamilies[family];
+    const index = ids.indexOf(settings.rhythm);
+    rhythm.max = String(ids.length - 1);
+    rhythm.value = String(index);
     rhythm.setAttribute('aria-valuetext', rhythmValue.value);
-    Array.from(tickStrip.children).forEach((tick, i) => tick.toggleAttribute('data-active', i === rhythm.valueAsNumber));
+    rhythmIndex.textContent = (index + 1) + ' / ' + ids.length;
+    dial.style.setProperty('--angle', (-135 + 270 * index / (ids.length - 1)) + 'deg');
     for (const button of velocities) {
       button.setAttribute('aria-pressed', String(Number(button.dataset.padVelocity) === settings.velocity));
     }
@@ -339,17 +373,15 @@ export function mountPadboard(
   for (const button of velocities) {
     button.addEventListener('click', () => changeRetrigger({ velocity: Number(button.dataset.padVelocity) }));
   }
-  function bindSlider(slider: HTMLInputElement, field: 'rhythm' | 'depth', thumb: number): void {
+  function bindDepth(slider: HTMLInputElement, thumb: number): void {
     function select(value: number): void {
-      const next = field === 'rhythm' ? rhythmFamilies[family][value] : value;
-      if (settings[field] !== next) changeRetrigger({ [field]: next }, true);
+      if (settings.depth !== value) changeRetrigger({ depth: value }, true);
     }
     let drag: number | undefined;
     function move(event: PointerEvent): void {
       const bounds = slider.getBoundingClientRect();
-      const vertical = field === 'rhythm' && !singleBank;
-      const length = vertical ? bounds.height : bounds.width;
-      const position = vertical ? bounds.bottom - event.clientY : event.clientX - bounds.left;
+      const length = bounds.width;
+      const position = event.clientX - bounds.left;
       if (length <= thumb) return;
       const ratio = Math.min(1, Math.max(0, (position - thumb / 2) / (length - thumb)));
       const value = Math.round(ratio * Number(slider.max));
@@ -377,8 +409,7 @@ export function mountPadboard(
     slider.addEventListener('change', () => { if (settingsTimer !== undefined) sendRetrigger(); });
   }
 
-  bindSlider(rhythm, 'rhythm', 18);
-  bindSlider(depth, 'depth', 16);
+  bindDepth(depth, 16);
   let confirmation: number | undefined;
   reseed.addEventListener('click', () => {
     const [seed] = crypto.getRandomValues(new Uint32Array(1));

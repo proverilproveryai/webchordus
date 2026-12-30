@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>webchordus · Padboard 9C и 9D</title>
+<style>
+  body { margin: 0 auto; max-width: 2300px; background: #f5f1e8; font: 15px system-ui, sans-serif }
+  main { padding: 12px }
+  header, nav { display: flex; gap: 6px; flex-wrap: wrap; align-items: center }
+  header { justify-content: space-between; margin-bottom: 12px }
+  h1 { font-size: 19px; margin: 0 12px 0 0 }
+  button { font: inherit; background: transparent; padding: 0 12px; min-height: 44px; cursor: pointer; border: 1px solid #8d8479; color: black }
+  button[aria-pressed=true] { background: #002fa7; border-color: #002fa7; color: #f5f1e8 }
+  section { display: flex; justify-content: center; gap: 12px }
+  figure { flex: 1; min-width: 0; max-width: 1133px; margin: 0 }
+  figcaption { padding: 8px 0; border-top: 1px solid black; font-weight: 600 }
+  img { width: 100%; display: block }
+  @media(max-width: 850px) { section { flex-direction: column } }
+</style>
+<main>
+<header>
+  <h1>webchordus · Padboard</h1>
+  <nav aria-label="Режим"><button>Drum 8×8</button><button>Drum 4×4</button><button>Chord</button></nav>
+  <nav aria-label="Сравнение"><button>Рядом</button><button>До</button><button>После</button></nav>
+</header>
+<section>
+  <figure><figcaption>9C · До</figcaption><a><img alt="До"></a></figure>
+  <figure><figcaption>9D · Общий Performance</figcaption><a><img alt="После"></a></figure>
+</section>
+<p>WebKit · 1133 × 744 CSS px · тестовый MIDI-выход. Нажмите на снимок, чтобы открыть оригинал.</p>
+</main>
+<script>
+  const state = [0, 0];
+  function render() {
+    document.querySelectorAll('nav').forEach((nav, group) => {
+      nav.querySelectorAll('button').forEach((button, index) => {
+        button.setAttribute('aria-pressed', state[group] === index);
+        button.onclick = () => { state[group] = index; render(); };
+      });
+    });
+    document.querySelectorAll('figure').forEach((figure, index) => {
+      figure.hidden = state[1] !== 0 && state[1] !== index + 1;
+      const path = ['before-', 'shared-'][index] + ['8', '4', 'chord'][state[0]] + '.png';
+      figure.querySelector('img').src = path;
+      figure.querySelector('a').href = path;
+    });
+  }
+  render();
+</script>
+</html>

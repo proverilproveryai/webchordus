@@ -63,7 +63,7 @@ export class WebPads {
     const p = { ...action, last: -Infinity, next: Infinity, until: Infinity };
     this.held.set(action.pad, p);
     const clock = this.transport.read(performance.now());
-    if (p.drum && this.settings.enabled && clock.state === 'playing') {
+    if (this.settings.enabled && clock.state === 'playing') {
       p.next = nextHit(this.settings.rhythm, clock.beat);
       this.wake();
     } else this.send(p, DEFAULT_VELOCITY);
@@ -75,7 +75,7 @@ export class WebPads {
     const clock = this.transport.read(performance.now());
     if (changed && clock.state === 'playing') {
       for (const p of this.held.values()) {
-        if (p.drum) p.next = settings.enabled ? nextHit(settings.rhythm, Math.max(clock.beat, p.last + 1e-6)) : Infinity;
+        p.next = settings.enabled ? nextHit(settings.rhythm, Math.max(clock.beat, p.last + 1e-6)) : Infinity;
       }
       this.wake();
     }
@@ -88,12 +88,15 @@ export class WebPads {
     if (clock.state !== 'playing') return Infinity;
     let due = Infinity;
     for (const p of this.held.values()) {
-      if (!p.drum) continue;
       if (start && this.settings.enabled) p.next = nextHit(this.settings.rhythm, clock.beat);
       if (clock.beat >= p.until || clock.beat >= p.next) {
         this.send(p);
         p.until = Infinity;
       }
+    }
+    // Release every due owner first. Otherwise a shared pitch can survive
+    // the boundary when two overlapping chords re-attack on the same tick.
+    for (const p of this.held.values()) {
       if (clock.beat >= p.next) {
         const beat = p.next;
         p.next = nextHit(this.settings.rhythm, beat + 1e-6);

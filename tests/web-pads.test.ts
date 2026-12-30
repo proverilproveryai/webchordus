@@ -114,3 +114,32 @@ test('BPM scales gate time, pattern switches do not double a shared onset', () =
   pads.update(clock);
   assert.deepEqual(events, [144, 128, 144, 128]);
 });
+
+test('Chord repeats are simultaneous and shared pitches re-attack even with a late gate', () => {
+  const midi = new MidiOutput();
+  const packets: number[][] = [];
+  midi.setRoutes({ pads: { id: 'mock', channel: 1, send: bytes => packets.push(bytes) } });
+  const clock = { state: 'playing' as const, beat: 0, bpm: 120, revision: 1 };
+  const pads = new WebPads(midi, { read: () => clock }, () => {});
+  pads.configureRetrigger({ ...defaultRetrigger, enabled: true, velocity: 2 });
+  const chord = { pressed: true, drum: false, pad: 1, pitches: [60,64,67] } as const;
+  pads.playPad(chord);
+  pads.playPad({ ...chord, pad: 2, pitches: [64,67,71] });
+  pads.playPad({ ...chord, pad: 3, pitches: [60] });
+  pads.update(clock);
+  assert.deepEqual(packets.map(p => p[1]), [60,64,67,71]);
+  assert.equal(new Set(packets.slice(0,3).map(p => p[2])).size, 1);
+  // No update between attacks. All old owners must release before the next Note On.
+  clock.beat = .25;
+  pads.update(clock);
+  assert.deepEqual(packets.slice(4).map(p => p[0]), [128,128,128,128,144,144,144,144]);
+  pads.playPad({ pressed: false, pad: 1 });
+  assert.equal(packets.length, 12);
+  pads.playPad({ pressed: false, pad: 2 });
+  assert.deepEqual(packets.slice(12).map(p => p[1]), [64,67,71]);
+  clock.beat = .5;
+  pads.update(clock);
+  pads.playPad({ pressed: false, pad: 3 });
+  assert.deepEqual(packets.slice(15).map(p => p.slice(0,2)), [[128,60],[144,60],[128,60]]);
+  assert.equal(pads.active, false);
+});
