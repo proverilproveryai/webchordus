@@ -1717,6 +1717,40 @@ test('MIDI monitor and playable modules share mobile landscape', async ({ page }
   }
 });
 
+test('launcher accepts START during the first frame and releases every poster layer', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'fullscreenEnabled', { value: false });
+    document.addEventListener('DOMContentLoaded', () => {
+      const start = document.querySelector<HTMLButtonElement>('#enter-fullscreen')!;
+      const box = start.getBoundingClientRect();
+      const target = document.elementFromPoint(box.x + box.width/2, box.y + box.height/2);
+      (window as any).ready = start.contains(target) && document.querySelectorAll('.orbit-strip').length === 4;
+      start.click();
+    });
+  });
+  await page.goto('/');
+  expect(await page.evaluate(() => (window as any).ready)).toBe(true);
+  await expect(page.locator('.key').first()).toBeVisible();
+  await expect(page.locator('.orbit-strip')).toHaveCount(0);
+  expect(await page.locator('#entry').evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+});
+
+test('launcher keeps its grid, tracks and hatching moving after the entrance', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.goto('/');
+  const strips = page.locator('.orbit-strip');
+  await expect(strips).toHaveCount(4);
+  const frames = () => strips.evaluateAll(nodes => nodes.map(node => (node as HTMLCanvasElement).toDataURL()));
+  await page.waitForTimeout(900);
+  const before = await frames();
+  await expect.poll(async () => (await frames()).every((frame, i) => frame !== before[i])).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(page.locator('#entry')).not.toHaveClass(/orbit-entry/);
+  const frozen = await frames();
+  await page.waitForTimeout(180);
+  expect(await frames()).toEqual(frozen);
+});
+
 test('launcher poster animates only before START and works without MIDI or fullscreen', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: undefined });
@@ -1742,6 +1776,7 @@ test('launcher poster animates only before START and works without MIDI or fulls
   await page.setViewportSize({ width: 1080, height: 810 });
   await expect(page.locator('#poster-links a')).toHaveCount(2);
   await page.waitForTimeout(150);
+  expect(await page.locator('#entry').evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
   const still = await count();
   expect(still).toBeGreaterThan(0);
   await page.waitForTimeout(950);

@@ -227,7 +227,14 @@ if (pages) {
   for (const id of ['pages-welcome', 'orbit-guides', 'orbit-satellite', 'harmonic-grid', 'ipad-browser', 'poster-links']) {
     document.getElementById(id)!.hidden = false;
   }
-  enter.textContent = 'START';
+  const label = document.createElement('span');
+  label.textContent = 'START';
+  enter.replaceChildren(label);
+  for (const link of entry.querySelectorAll('#poster-links a')) {
+    const inner = document.createElement('span');
+    inner.append(...link.childNodes);
+    link.append(inner);
+  }
   startGrid();
 }
 enter.addEventListener('click', () => {
