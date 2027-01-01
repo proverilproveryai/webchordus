@@ -43,7 +43,12 @@ export class Synth {
 
   onStateChange?: (state: AudioContextState) => void;
 
-  async enable(): Promise<void> {
+  private starting?: Promise<void>;
+  enable(): Promise<void> {
+    return this.starting ??= this.start().finally(() => { this.starting = undefined; });
+  }
+
+  private async start(): Promise<void> {
     const context = this.context ?? this.createContext();
     let timeout: number | undefined;
     try {
@@ -275,6 +280,58 @@ export class Synth {
       if (this.graphs[model] === graph) delete this.graphs[model];
     });
     return ready;
+  }
+
+  private chordDry?: GainNode;
+
+  // Research mode only. Borrow the upper bank upstream of both slot sends.
+  async prepareChord(model: 'classic' | 'vintage-poly') {
+    if (!this.voices || this.state !== 'running') await this.enable();
+    const context = this.context!;
+    const banks = model === 'classic' ? this.voices! : await this.connectModel(model, context);
+    if (this.context !== context || context.state !== 'running') throw new Error('Audio interrupted');
+    return banks.upper;
+  }
+
+  borrowChord(bank: FaustVoiceBank, level: number) {
+    const context = this.context!;
+    const bus = this.buses!.upper;
+    const sends = this.sends!.upper;
+    if (this.chordDry?.context !== context) {
+      this.chordDry = context.createGain();
+      this.chordDry.gain.value = 0;
+      bus.connect(this.chordDry).connect(this.mix!);
+    }
+    const dry = this.chordDry;
+    const now = context.currentTime;
+    this.silenceWindow('upper');
+    for (const slot of SYNTH_SLOTS) {
+      sends[slot].gain.cancelScheduledValues(now);
+      sends[slot].gain.setValueAtTime(0, now);
+    }
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setValueAtTime(1, now);
+    bank.setPerformance('pitch', 0);
+    bank.setPerformance('bend', 0);
+    dry.gain.cancelScheduledValues(now);
+    dry.gain.setTargetAtTime(level, now, .002);
+    return {
+      context, bank,
+      volume(value: number) { dry.gain.setTargetAtTime(value, context.currentTime, .015); },
+      close: () => {
+        const at = context.currentTime;
+        bank.silence(at);
+        dry.gain.cancelScheduledValues(at);
+        dry.gain.setTargetAtTime(0, at, .001);
+        dry.gain.setValueAtTime(0, at + .008);
+        bus.gain.setValueAtTime(this.levels.upper, at);
+        for (const slot of SYNTH_SLOTS) {
+          sends[slot].gain.setValueAtTime(Number(this.routes.upper === slot), at + .008);
+        }
+        bank.setPerformance('pitch', this.patches[this.routes.upper].pitch);
+        bank.setPerformance('bend', this.bends.upper);
+      },
+    };
   }
 
   private createContext(): AudioContext {

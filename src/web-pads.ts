@@ -23,6 +23,7 @@ export class WebPads {
   private midi: MidiOutput;
   private transport: TransportSource;
   private wake: () => void;
+  chordOutput?: (pad: number, pitches: readonly number[], velocity: number) => boolean;
   onAttack?: (pad: number) => void;
   playing = false;
 
@@ -40,7 +41,8 @@ export class WebPads {
     this.midi.play(p.pitches.map(note => ({
       type: velocity ? 'noteOn' : 'noteOff', window: 'pads', voice: p.pad + ':' + note, note, velocity,
     })));
-    if (velocity) this.onAttack?.(p.pad);
+    const local = !p.drum && this.chordOutput?.(p.pad, p.pitches, velocity);
+    if (velocity && (p.drum || !this.chordOutput || local || this.midi.hasPadRoute)) this.onAttack?.(p.pad);
   }
 
   playPad = (action: PadAction) => {

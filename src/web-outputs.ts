@@ -18,7 +18,7 @@ function load(): Partial<Saved> {
 }
 
 export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, silence: (keepArpsArmed?: boolean) => void,
-                                releasePads: () => void, wake: (now?: number) => void) {
+                                releasePads: () => void, wake: (now?: number) => void, keepLocal = () => false) {
   const saved = load();
   const flags = new Map<string, SyncFlags>();
   if (Array.isArray(saved.sync)) for (const pair of saved.sync) {
@@ -138,7 +138,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
   function failed(id: string) {
     status.textContent = 'Потеряно MIDI-соединение. Проверьте выход и подключите устройство заново.';
     if (routes.pads?.id === id) title.textContent = 'Padboard · нет MIDI';
-    if (source.read(performance.now()).state === 'playing') queueMicrotask(stopExternal);
+    if (!keepLocal() && source.read(performance.now()).state === 'playing') queueMicrotask(stopExternal);
     remember(id);
   }
 
@@ -247,7 +247,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     if (previous !== device || mustOpen) follower.resetThru();
     opening = mustOpen ? device : undefined;
     active = mustOpen ? undefined : device;
-    if (!follower.external && previous && previous !== active && (flags.get(previous.id)?.transport || flags.get(previous.id)?.clock)) stopExternal();
+    if (!keepLocal() && !follower.external && previous && previous !== active && (flags.get(previous.id)?.transport || flags.get(previous.id)?.clock)) stopExternal();
     apply();
     if (previous && previous !== device) void closeOwned(previous);
     if (!device) {
@@ -369,7 +369,7 @@ export function setupWebOutputs(midi: MidiOutput, source: InternalTransport, sil
     for (const [id, previous] of connected) {
       if (next.get(id) === previous || id !== output) continue;
       remember(id);
-      if (!follower.external && (flags.get(id)?.clock || flags.get(id)?.transport)) stopExternal();
+      if (!keepLocal() && !follower.external && (flags.get(id)?.clock || flags.get(id)?.transport)) stopExternal();
       const remaining = { ...routes };
       for (const part of parts) if (routes[part]?.id === id) delete remaining[part];
       if (routes.pads?.id === id) releasePads();

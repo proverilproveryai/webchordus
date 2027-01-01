@@ -1,4 +1,5 @@
 import { MODES, SharedHarmony, nameOfPitch, type NoteEvent, type ScaleMode } from './instrument.ts';
+import { mountChordLab } from './chord-lab.ts';
 import { Synth } from './audio.ts';
 import { mountSoundSettings } from './sound-settings.ts';
 import { setupMidiPanel } from './midi-panel.ts';
@@ -86,10 +87,16 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   const harmony = new SharedHarmony();
   const synth = new Synth();
   let releaseEffectHolds = () => {};
-  const browser = setupMidiPanel(silence, runArps, sessionChanged, () => padboard?.release());
+  let lab: ReturnType<typeof mountChordLab> | undefined;
+  const browser = setupMidiPanel(silence, runArps, sessionChanged, () => {
+    if (!lab?.sounding) padboard?.release();
+  }, () => !!lab?.sounding);
   const { midi, transport } = browser;
   const webPads = application.hasAttribute('data-web-pads') ? new WebPads(midi, transport, runArps) : undefined;
   const padboard = webPads ? mountPadboard(application, silence, webPads.playPad, webPads.configureRetrigger) : undefined;
+  if (webPads && new URLSearchParams(location.search).has('chord-lab')) {
+    lab = mountChordLab(application, synth, webPads);
+  }
   if (webPads) webPads.onAttack = padboard?.attack;
   if (transport instanceof InternalTransport) application.dataset.clock = 'internal';
   const sequenceOutput = {
@@ -121,7 +128,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   });
   if (webPads) {
     const reset = mountPitchBend(element('padboard').querySelector('.bend-wheel')!, 'Pitch Bend, Padboard',
-      value => midi.bend('pads', value));
+      value => { midi.bend('pads', value); lab?.bend(value); });
     resetBends.push(reset);
     element('instrument-score-view').addEventListener('click', reset);
   }
@@ -250,6 +257,10 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
 
   function openDefaultSection(): void {
     openSection(0, true);
+    if (lab) {
+      element('instrument-pads-view').click();
+      application.querySelector<HTMLButtonElement>('[data-pad-mode="chord"]')!.click();
+    }
   }
 
   if (live) {
@@ -306,7 +317,10 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
 
   let enablingAudio = false;
   synth.onStateChange = state => {
-    if (state !== 'running') silence();
+    if (state !== 'running') {
+      if (lab?.active) lab.interrupt();
+      else silence();
+    }
     if (enablingAudio) return;
     audioButton.disabled = state === 'running';
     audioButton.textContent = state === 'running' ? 'Звук включён' : 'Восстановить звук';

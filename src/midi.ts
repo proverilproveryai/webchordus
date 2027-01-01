@@ -22,6 +22,8 @@ export class MidiOutput {
     this.onError = onError;
   }
 
+  get hasPadRoute() { return !!this.routes.pads; }
+
   setRoute(window: PlayingWindow, route?: MidiRoute): void {
     this.setRoutes({ ...this.routes, [window]: route });
   }

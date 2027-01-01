@@ -19,6 +19,7 @@ export function setupMidiPanel(
   transportChanged: (now?: number) => void,
   sessionChanged: LiveSessionChanged,
   releasePads: () => void,
+  keepLocal?: () => boolean,
 ): { midi: MidiOutput; transport: TransportSource; stopExternal?: () => void; hasOutputs?: () => boolean } {
   const button = get<HTMLButtonElement>('midi-enable');
   const status = get('midi-status');
@@ -58,7 +59,7 @@ export function setupMidiPanel(
     status.textContent = 'Связь с MIDI-выходом прервана.';
   });
 
-  if (pages) web = setupWebOutputs(midi, transport, silence, releasePads, transportChanged);
+  if (pages) web = setupWebOutputs(midi, transport, silence, releasePads, transportChanged, keepLocal);
 
   function renderClock(): void {
     const sample = clock.snapshot(performance.now());

@@ -442,6 +442,7 @@ test('Vintage Poly loads and retains separate modulation controls on A and B', a
 
 async function soundMeter(page: Page, fallback: boolean) {
   await page.addInitScript(useFallback => {
+    if (typeof AudioContext !== 'function') return;
     if (useFallback) Object.defineProperty(AudioContext.prototype, 'audioWorklet', { get: () => undefined });
     const meter = { peak: 0, recent: 0 };
     Object.assign(window, { soundMeter: meter });
@@ -1086,6 +1087,9 @@ test('Padboard keeps the rhythm encoder and mode position with MIDI and reduced 
     if (midi) await page.locator('#tab-midi').click();
     for (const [width, height] of [[1133, 744], [1133, 680], [1133, 640], [1133, 600], [1080, 575]]) {
       await page.setViewportSize({ width, height });
+      // Wait until the viewport resize handler has published this layout.
+      await expect.poll(() => page.evaluate(() =>
+        document.documentElement.style.getPropertyValue('--play-height'))).toBe(height + 'px');
       const mode = page.locator('.padboard-mode');
       const original = await mode.boundingBox();
       for (const selector of ['[data-pad-layout="all"]', '[data-pad-layout="bank"]', '[data-pad-mode="chord"]']) {
@@ -2324,4 +2328,139 @@ test('Attack feedback follows chords, harp and latched Arp', async ({ page }) =>
   await expect(first).not.toHaveAttribute('style', /opacity/);
   await page.locator('#transport-toggle').click();
   await expect(first).toHaveAttribute('style', /opacity/);
+});
+
+test('10C Chord bench isolates MIDI, local interruptions and profile changes', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const probe = await soundMeter(page, false);
+  await page.setViewportSize({width:1024,height:768});
+  await page.addInitScript(() => {
+    const w = window as any;
+    const port = {id:'usb',name:'USB',state:'connected',send(b:number[]){w.notes.push([...b]);}};
+    const access = Object.assign(new EventTarget(),{inputs:[],outputs:[port]});
+    Object.defineProperty(navigator,'requestMIDIAccess',{value:async()=>access});
+    w.notes=[];
+    w.plug=(enabled:boolean)=>{
+      access.outputs=enabled?[port]:[];
+      access.dispatchEvent(new Event('statechange'));
+    };
+    if (typeof AudioContext !== 'function') return;
+    const compressor=AudioContext.prototype.createDynamicsCompressor;
+    AudioContext.prototype.createDynamicsCompressor=function(){
+      w.probe=this;
+      return compressor.call(this);
+    };
+  });
+  await page.goto('/?chord-lab');
+  await page.click('#enter-fullscreen');
+  await expect(page.locator('#lab-local')).toBeInViewport();
+  await page.click('#tab-midi');
+  await page.click('#midi-enable');
+  await expect(page.locator('#midi-output')).toHaveValue('usb');
+  await page.click('#tab-midi');
+  const pad=page.locator('[data-pad="56"]');
+  const sent=()=>page.evaluate(()=>(window as any).notes.filter((b:number[])=>b[0]===144||b[0]===128));
+  await pad.click();
+  expect(await sent()).toHaveLength(6);
+  expect(await page.evaluate(()=>!!(window as any).probe)).toBe(false);
+  await page.click('#lab-midi');
+  await pad.click();
+  expect(await sent()).toHaveLength(6);
+  if (!await page.evaluate(()=>typeof AudioContext === 'function')) {
+    await expect(page.locator('#lab-local')).toBeDisabled();
+    await page.click('#lab-midi');
+    await pad.click();
+    expect(await sent()).toHaveLength(12);
+    expect(errors).toEqual([]);
+    return;
+  }
+  await page.click('#lab-local');
+  const ready=()=>expect(page.locator('#chord-lab output')).toHaveText('Ready',{timeout:15000});
+  await ready();
+  await pad.click();
+  expect(await sent()).toHaveLength(6);
+  await page.click('#lab-midi');
+  await pad.hover();
+  await page.mouse.down();
+  expect(await sent()).toHaveLength(9);
+  await page.evaluate(()=>(window as any).probe.suspend());
+  await expect(page.locator('#lab-local')).not.toBeChecked();
+  await expect(pad).toHaveAttribute('data-pressed','');
+  expect(await sent()).toHaveLength(9);
+  await page.mouse.up();
+  expect(await sent()).toHaveLength(12);
+  await page.click('#lab-local');
+  await ready();
+  await pad.hover();
+  await page.mouse.down();
+  await page.evaluate(()=>(window as any).plug(false));
+  await expect(pad).toHaveAttribute('data-pressed','');
+  await expect(page.locator('#lab-local')).toBeChecked();
+  const attacks=async()=> (await sent()).filter((b:number[])=>b[0]===144).length;
+  const before=await attacks();
+  await expect.poll(() => probe.read('recent')).toBeGreaterThan(.005);
+  await page.evaluate(()=>(window as any).plug(true));
+  await page.selectOption('#chord-lab select','vintage-poly');
+  await ready();
+  expect(await attacks()).toBe(before);
+  await expect.poll(() => probe.read('recent')).toBeLessThan(.001);
+  await page.mouse.up();
+  await page.locator('#lab-release').fill('1200');
+  await page.click('#instrument-score-view');
+  await expect(page.locator('#chord-lab')).toBeHidden();
+  await page.click('#instrument-pads-view');
+  await ready();
+  await expect(page.locator('#lab-release')).toHaveValue('1200');
+  await page.locator('[data-pad="60"]').click();
+  expect(await attacks()).toBe(before+1);
+  expect(errors).toEqual([]);
+});
+
+for (const fallback of [false,true]) {
+  test('10C audio reaches the dry output and ends on release · ' + (fallback ? 'ScriptProcessor' : 'Worklet'),
+    async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium');
+      const meter = await soundMeter(page, fallback);
+      await page.goto('/?chord-lab');
+      await page.click('#enter-fullscreen');
+      await page.click('#lab-local');
+      const pad = page.locator('[data-pad="56"]');
+      const model = page.locator('#chord-lab select');
+      for (const name of ['classic', 'vintage-poly']) {
+        await model.selectOption(name);
+        await expect(page.locator('#chord-lab output')).toHaveText('Ready');
+        await page.locator('#lab-release').fill('40');
+        await meter.reset();
+        await pad.hover();
+        await page.mouse.down();
+        await expect.poll(() => meter.read('peak')).toBeGreaterThan(.005);
+        await page.mouse.up();
+        await expect.poll(() => meter.read('recent')).toBeLessThan(.001);
+      }
+      await page.locator('#lab-volume').fill('0');
+      await page.waitForTimeout(300);
+      await meter.reset();
+      await pad.click();
+      await page.waitForTimeout(400);
+      expect(await meter.read('peak')).toBeLessThan(.001);
+    });
+}
+
+test('10C failed Vintage Poly load keeps the sounding Classic patch', async ({page,browserName}) => {
+  test.skip(browserName !== 'chromium');
+  const meter = await soundMeter(page, false);
+  await page.route('**/vintage-poly-module.wasm', route => route.abort());
+  await page.goto('/?chord-lab');
+  await page.click('#enter-fullscreen');
+  await page.click('#lab-local');
+  await expect(page.locator('#chord-lab output')).toHaveText('Ready');
+  await page.locator('[data-pad="60"]').hover();
+  await page.mouse.down();
+  await expect.poll(() => meter.read('recent')).toBeGreaterThan(.005);
+  await page.selectOption('#chord-lab select','vintage-poly');
+  await expect(page.locator('#chord-lab select')).toHaveValue('classic');
+  await expect(page.locator('#lab-local')).toBeChecked();
+  await expect.poll(() => meter.read('recent')).toBeGreaterThan(.005);
+  await page.mouse.up();
 });
