@@ -11,3 +11,16 @@ dist-vst3/
 /DEVELOPMENT_PLAN.md
 
 /.taste-skill/
+
+# Local diagnostics, browser reports and disposable UI studies
+*.log
+*.tsbuildinfo
+/coverage/
+/blob-report/
+/docs/**/prototype*.html
+/docs/**/prototype*.png
+/docs/**/before-*.png
+/docs/**/after-*.png
+/docs/PADBOARD-*.html
+/docs/9*/**/*.webm
+/.vite/

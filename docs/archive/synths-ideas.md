@@ -1,3 +1,5 @@
+> Архив до уборки 9G, ревизия `56d2ab1`. Исторические указания и статусы сохранены для справки. [Текущий контекст](../HANDOFF.md).
+
 # Тембры для webchordus по мотивам Spyro
 
 Разобрана локальная версия `Spyro_p5js` на ревизии `ac3eb43`. В Spyro набор задаёт тембры ролей и правила секвенсора. В webchordus те же приёмы можно привязать к атакам аккордов, арфы и арпеджиатора, а пространственную обработку оставить настраиваемой в FX каждой шины. Настройки наборов сверены с исполняемыми цепочками Faust. [Наборы](https://github.com/proverilproveryai/Spyro_p5js/blob/ac3eb43/audio/kits.js) · [Модели голосов](https://github.com/proverilproveryai/Spyro_p5js/blob/ac3eb43/audio/engine_lib.dsp) · [Микс движка](https://github.com/proverilproveryai/Spyro_p5js/blob/ac3eb43/audio/engine.dsp) · [Значения по умолчанию](https://github.com/proverilproveryai/Spyro_p5js/blob/ac3eb43/audio/mixer.js)
