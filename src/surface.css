@@ -1251,6 +1251,7 @@ button.primary:enabled, #live-pair:enabled {
 .padboard-transpose button { font-size: 21px; }
 #padboard-octave { font-size: 13px; font-weight: 650; }
 .padboard-performance { grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
+.padboard-retrigger button, .padboard-dynamics button { touch-action: none; }
 .padboard-retrigger { grid-template-rows: 48px 44px minmax(94px, 1fr); gap: 4px; }
 #pad-performance-title { margin: 0; }
 #padboard-retrigger-toggle {

@@ -214,6 +214,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     for (const reset of resetBends) reset();
     upper.silence(keepArpsArmed);
     lower.silence(keepArpsArmed);
+    lab?.silence();
     synth.silence();
     midi.silence();
     if (observer) publish({ type: 'silence', at: performance.now() });
@@ -321,7 +322,7 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
       if (lab?.active) lab.interrupt();
       else silence();
     }
-    if (enablingAudio) return;
+    if (enablingAudio || (state === 'running' && !synth.mainReady)) return;
     audioButton.disabled = state === 'running';
     audioButton.textContent = state === 'running' ? 'Звук включён' : 'Восстановить звук';
   };

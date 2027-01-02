@@ -15,7 +15,7 @@ const voiceParameters = {
 };
 type Parameter = (typeof voiceParameters)[keyof typeof voiceParameters][number];
 export type VoiceParameters = Partial<Record<Parameter, number>>;
-type VoiceFactory = (context: AudioContext, outputs: readonly GainNode[]) => Promise<FaustVoiceControls[]>;
+type VoiceFactory = (context: AudioContext, outputs: readonly GainNode[]) => Promise<(FaustVoiceControls & { dispose(): void })[]>;
 const path = (name: string, parameter: Parameter, voice: number) => '/' + name + '/' + parameter + voice;
 
 export type PerformanceParameter = 'pitch' | 'bend';
@@ -153,7 +153,13 @@ export async function loadVoiceFactory(model: VoiceModel): Promise<VoiceFactory>
         }
         nodes.at(-1)!.connect(output);
       }
-      return controls;
+      return controls.map((control, index) => ({
+        ...control,
+        dispose() {
+          nodes[index].disconnect();
+          nodes[index].destroy();
+        },
+      }));
     } catch (error) {
       for (const node of nodes) {
         node.disconnect();

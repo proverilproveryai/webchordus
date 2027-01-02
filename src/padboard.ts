@@ -275,7 +275,21 @@ export function mountPadboard(
     drag = undefined;
     if (encoder.hasPointerCapture(pointer)) encoder.releasePointerCapture(pointer);
   }
-  families.forEach((button, index) => button.addEventListener('click', () => {
+  // A second finger can send pointer events without a compatibility click.
+  function performanceButton(button: HTMLButtonElement, activate: () => void) {
+    let secondary = false;
+    button.addEventListener('pointerdown', event => {
+      secondary = event.pointerType === 'touch' && !event.isPrimary;
+      if (!secondary || button.disabled) return;
+      event.preventDefault();
+      activate();
+    });
+    button.addEventListener('click', event => {
+      if (!secondary || event.detail === 0) activate();
+      secondary = false;
+    });
+  }
+  families.forEach((button, index) => performanceButton(button, () => {
     cancelEncoder();
     family = index;
     changeRetrigger({ rhythm: choices[index] });
@@ -342,9 +356,9 @@ export function mountPadboard(
     else if (settingsTimer === undefined) settingsTimer = window.setTimeout(sendRetrigger, delay);
   }
 
-  toggleRetrigger.addEventListener('click', () => changeRetrigger({ enabled: !settings.enabled }));
+  performanceButton(toggleRetrigger, () => changeRetrigger({ enabled: !settings.enabled }));
   for (const button of velocities) {
-    button.addEventListener('click', () => changeRetrigger({ velocity: Number(button.dataset.padVelocity) }));
+    performanceButton(button, () => changeRetrigger({ velocity: Number(button.dataset.padVelocity) }));
   }
   function bindDepth(slider: HTMLInputElement, thumb: number): void {
     function select(value: number): void {
@@ -384,7 +398,7 @@ export function mountPadboard(
 
   bindDepth(depth, 16);
   let confirmation: number | undefined;
-  reseed.addEventListener('click', () => {
+  performanceButton(reseed, () => {
     const [seed] = crypto.getRandomValues(new Uint32Array(1));
     changeRetrigger({ seed: seed & 0x7fffffff });
     window.clearTimeout(confirmation);

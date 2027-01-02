@@ -21,7 +21,7 @@ export function mountChordLab(app: HTMLElement, synth: Synth, pads: WebPads) {
   const out = app.querySelector<HTMLInputElement>('#padboard-out')!;
   const select = panel.querySelector('select')!;
   const status = panel.querySelector('output')!;
-  let route: ReturnType<Synth['borrowChord']> | undefined;
+  let route: Awaited<ReturnType<Synth['prepareChord']>> | undefined;
   let active = false, generation = 0, level = .45, bend = 0;
   const sliders = (['volume','attack','release'] as const).map(key => {
     const label = document.createElement('label');
@@ -59,13 +59,14 @@ export function mountChordLab(app: HTMLElement, synth: Synth, pads: WebPads) {
     const model = select.value as Model;
     status.textContent = '…';
     try {
-      const bank = await synth.prepareChord(model);
-      if (token !== generation) return;
-      if (route?.bank !== bank) {
+      if (!route || model !== patch.model) {
+        const next = await synth.prepareChord(model);
+        if (token !== generation) return next.close();
         route?.close();
-        route = synth.borrowChord(bank, level);
+        route = next;
         patch.model = model;
-        bank.setPerformance('bend', bend);
+        next.bank.setPerformance('bend', bend);
+        next.volume(level);
       }
       status.textContent = 'Ready';
     } catch (error) {
@@ -114,6 +115,9 @@ export function mountChordLab(app: HTMLElement, synth: Synth, pads: WebPads) {
     bend(value: number) {
       bend = value;
       route?.bank.setPerformance('bend', value);
+    },
+    silence() {
+      if (route) route.bank.silence(route.context.currentTime);
     },
     interrupt() {
       close();

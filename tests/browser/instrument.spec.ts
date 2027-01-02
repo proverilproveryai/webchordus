@@ -12,8 +12,8 @@ const editorChannel = (page: Page, channel: 'A' | 'B') =>
   page.locator('#editor-channel').getByRole('button', { name: 'Канал ' + channel });
 const output = 'test-results/atlas-review';
 
-async function open(page: Page) {
-  await page.goto('/');
+async function open(page: Page, url = '/') {
+  await page.goto(url);
   await page.locator('#enter-fullscreen').click();
   await expect(page.locator('.graphic[data-renderer]')).toBeAttached();
 }
@@ -1008,7 +1008,7 @@ for (const [device, width, height] of [['iPad', 1080, 810], ['iPhone', 844, 390]
   });
 }
 
-async function connectMidi(page: Page) {
+async function connectMidi(page: Page, url = '/') {
   await page.addInitScript(() => {
     const packets: number[][] = [];
     Object.assign(window, { packets });
@@ -1022,7 +1022,7 @@ async function connectMidi(page: Page) {
       }),
     });
   });
-  await open(page);
+  await open(page, url);
   await page.locator('#tab-midi').click();
   await page.locator('#midi-enable').click();
   await expect(page.locator('#midi-output')).toHaveValue('midi-test');
@@ -2464,3 +2464,101 @@ test('10C failed Vintage Poly load keeps the sounding Classic patch', async ({pa
   await expect.poll(() => meter.read('recent')).toBeGreaterThan(.005);
   await page.mouse.up();
 });
+
+for (const mode of ['normal', 'lab-off', 'lab-on']) {
+  test('Padboard secondary touches edit rhythm and velocity during two held repeats · ' + mode, async ({page,browserName}) => {
+    test.skip(browserName !== 'chromium');
+    const meter = await soundMeter(page, false);
+    await connectMidi(page, mode === 'normal' ? '/' : '/?chord-lab');
+    if (mode === 'normal') {
+      await page.click('#instrument-pads-view');
+      await page.click('[data-pad-mode="chord"]');
+    } else if (mode === 'lab-on') {
+      await page.click('#lab-local');
+      await expect(page.locator('#chord-lab output')).toHaveText('Ready');
+    }
+    await page.click('#padboard-retrigger-toggle');
+    await page.click('#transport-toggle');
+    const client = await page.context().newCDPSession(page);
+    const points: { x:number; y:number; id:number }[] = [];
+    const touch = async (selector: string) => {
+      const box = (await page.locator(selector).boundingBox())!;
+      const point = {x:box.x+box.width/2,y:box.y+box.height/2,id:points.length+1};
+      points.push(point);
+      await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points});
+      return point;
+    };
+    await touch('[data-pad="56"]');
+    await touch('[data-pad="48"]');
+    const count = () => page.evaluate(() => (window as any).packets.filter((p:number[])=>p[0]===144).length);
+    await expect.poll(count).toBeGreaterThan(6);
+    await touch('.padboard-families button:nth-child(2)');
+    await expect(page.locator('.padboard-families button:nth-child(2)')).toHaveAttribute('aria-pressed','true');
+    const dial = await touch('.padboard-encoder');
+    const old = await page.inputValue('#padboard-rhythm');
+    dial.y -= 32;
+    await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points});
+    await expect(page.locator('#padboard-rhythm')).not.toHaveValue(old);
+    await touch('[data-pad-velocity="2"]');
+    await expect(page.locator('[data-pad-velocity="2"]')).toHaveAttribute('aria-pressed','true');
+    const depth = await touch('#padboard-depth');
+    depth.x += 34;
+    await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points});
+    await expect(page.locator('#padboard-depth')).not.toHaveValue('50');
+    await touch('#padboard-reseed');
+    await expect(page.locator('#padboard-reseed')).toContainText('Готово');
+    await expect(page.locator('[data-pad][data-pressed]')).toHaveCount(2);
+    const before = await count();
+    await meter.reset();
+    await expect.poll(count).toBeGreaterThan(before+6);
+    if (mode === 'lab-on') await expect.poll(() => meter.read('peak')).toBeGreaterThan(.005);
+    else expect(await meter.read('peak')).toBe(0);
+    await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await expect(page.locator('#padboard-retrigger-toggle')).toHaveAttribute('aria-pressed','true');
+    await expect(page.locator('[data-pad][data-pressed]')).toHaveCount(0);
+  });
+}
+
+for (const fallback of [false,true]) {
+  test('10C releases all local processors and restores A/B '+(fallback?'fallback':'worklet'),async ({page,browserName})=>{
+    test.skip(browserName!=='chromium');
+    const meter = await soundMeter(page,fallback);
+    await page.addInitScript(()=>{
+      const connect=AudioNode.prototype.connect;
+      const disconnect=AudioNode.prototype.disconnect;
+      const nodes=new Set<AudioNode>();
+      (window as any).processors=nodes;
+      AudioNode.prototype.connect=function(this:AudioNode,...args:unknown[]){
+        if(this instanceof ScriptProcessorNode || this instanceof AudioWorkletNode) nodes.add(this);
+        return Reflect.apply(connect,this,args);
+      } as typeof connect;
+      AudioNode.prototype.disconnect=function(this:AudioNode,...args:unknown[]){
+        nodes.delete(this);
+        return Reflect.apply(disconnect,this,args);
+      } as typeof disconnect;
+    });
+    const count=()=>page.evaluate(()=>(window as any).processors.size);
+    await page.goto('/?chord-lab');
+    await page.click('#enter-fullscreen');
+    expect(await count()).toBe(0);
+    await page.click('#lab-local');
+    await expect.poll(count).toBe(1);
+    await page.selectOption('#chord-lab select','vintage-poly');
+    await expect(page.locator('#chord-lab output')).toHaveText('Ready');
+    await expect.poll(count).toBe(1);
+    await page.click('#lab-local');
+    await expect.poll(count).toBe(0);
+    await page.click('#instrument-score-view');
+    await page.click('#audio');
+    await expect.poll(count).toBe(6);
+    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await page.click('#instrument-pads-view');
+    await page.click('#lab-local');
+    await expect.poll(count).toBe(7);
+    await page.click('#instrument-score-view');
+    await expect.poll(count).toBe(6);
+    await meter.reset();
+    await page.locator('.key').first().click();
+    await expect.poll(()=>meter.read('peak')).toBeGreaterThan(.005);
+  });
+}

@@ -61,6 +61,7 @@ export class Synth {
       if (context.state !== 'running') throw new Error('AudioContext did not start');
       window.clearTimeout(timeout);
       if (!this.voices) {
+        this.connectMain(context);
         const [banks, effects] = await Promise.allSettled([
           connectFaust(context, [this.buses!.upper, this.buses!.lower]),
           this.effects.connect(context, this.outputs!, this.mix!),
@@ -120,7 +121,7 @@ export class Synth {
   async selectModel(slot: SynthSlot, model: SynthModel): Promise<void> {
     if (isAdditionalModel(model)) {
       await this.prepareModel(model);
-      if (this.context) await this.connectModel(model, this.context);
+      if (this.voices && this.context) await this.connectModel(model, this.context);
     }
     this.patches[slot].model = model;
     this.updateModulation(slot);
@@ -282,61 +283,50 @@ export class Synth {
     return ready;
   }
 
-  private chordDry?: GainNode;
+  get mainReady() { return !!this.voices; }
 
-  // Research mode only. Borrow the upper bank upstream of both slot sends.
+  // Local and A/B share the master, never the sends or the voice allocator.
   async prepareChord(model: 'classic' | 'vintage-poly') {
-    if (!this.voices || this.state !== 'running') await this.enable();
-    const context = this.context!;
-    const banks = model === 'classic' ? this.voices! : await this.connectModel(model, context);
-    if (this.context !== context || context.state !== 'running') throw new Error('Audio interrupted');
-    return banks.upper;
-  }
-
-  borrowChord(bank: FaustVoiceBank, level: number) {
-    const context = this.context!;
-    const bus = this.buses!.upper;
-    const sends = this.sends!.upper;
-    if (this.chordDry?.context !== context) {
-      this.chordDry = context.createGain();
-      this.chordDry.gain.value = 0;
-      bus.connect(this.chordDry).connect(this.mix!);
+    const context = this.context ?? this.createContext();
+    await context.resume();
+    const factory = model === 'classic' ? await loadVoiceFactory('dsp') : await this.prepareModel(model);
+    const dry = context.createGain();
+    dry.gain.value = 0;
+    const [controls] = await factory(context, [dry]);
+    if (this.context !== context || context.state !== 'running') {
+      controls.dispose();
+      throw new Error('Audio interrupted');
     }
-    const dry = this.chordDry;
-    const now = context.currentTime;
-    this.silenceWindow('upper');
-    for (const slot of SYNTH_SLOTS) {
-      sends[slot].gain.cancelScheduledValues(now);
-      sends[slot].gain.setValueAtTime(0, now);
-    }
-    bus.gain.cancelScheduledValues(now);
-    bus.gain.setValueAtTime(1, now);
-    bank.setPerformance('pitch', 0);
-    bank.setPerformance('bend', 0);
-    dry.gain.cancelScheduledValues(now);
-    dry.gain.setTargetAtTime(level, now, .002);
+    const bank = new FaustVoiceBank(controls);
+    dry.connect(this.mix!);
     return {
       context, bank,
       volume(value: number) { dry.gain.setTargetAtTime(value, context.currentTime, .015); },
-      close: () => {
-        const at = context.currentTime;
-        bank.silence(at);
-        dry.gain.cancelScheduledValues(at);
-        dry.gain.setTargetAtTime(0, at, .001);
-        dry.gain.setValueAtTime(0, at + .008);
-        bus.gain.setValueAtTime(this.levels.upper, at);
-        for (const slot of SYNTH_SLOTS) {
-          sends[slot].gain.setValueAtTime(Number(this.routes.upper === slot), at + .008);
-        }
-        bank.setPerformance('pitch', this.patches[this.routes.upper].pitch);
-        bank.setPerformance('bend', this.bends.upper);
+      close() {
+        bank.silence(context.currentTime);
+        const dispose = () => {
+          dry.disconnect();
+          controls.dispose();
+        };
+        if (context.state !== 'running') return dispose();
+        // Fade in audio time. Only resource disposal waits on the main thread.
+        dry.gain.setTargetAtTime(0, context.currentTime, .001);
+        window.setTimeout(dispose, 20);
       },
     };
   }
 
   private createContext(): AudioContext {
     const context = new AudioContext({ latencyHint: 'interactive' });
-    const limiter = createMasterLimiter(context, context.destination);
+    this.mix = createMasterLimiter(context, context.destination);
+    this.context = context;
+    context.addEventListener('statechange', () => {
+      if (this.context === context) this.onStateChange?.(context.state);
+    });
+    return context;
+  }
+
+  private connectMain(context: AudioContext) {
     const outputs = { A: context.createGain(), B: context.createGain() };
     for (const slot of SYNTH_SLOTS) {
       outputs[slot].gain.value = this.outputLevels[slot];
@@ -348,15 +338,9 @@ export class Synth {
     const buses = { upper: context.createGain(), lower: context.createGain() };
     this.outputs = outputs;
     this.tones = tones;
-    this.mix = limiter;
     this.buses = buses;
     this.sends = this.connectWindows(context, buses, { A: tones.A.input, B: tones.B.input });
-    this.context = context;
     for (const slot of SYNTH_SLOTS) this.updateModulation(slot);
-    context.addEventListener('statechange', () => {
-      if (this.context === context) this.onStateChange?.(context.state);
-    });
-    return context;
   }
 
   private connectWindows(
