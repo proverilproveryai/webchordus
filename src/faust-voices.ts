@@ -36,10 +36,35 @@ export class FaustVoiceBank {
     return voice;
   }
 
+  // Retrigger is a finite articulation. Queue both edges on the audio clock
+  // so a delayed JS note-off never extends the gate into the next stroke.
+  repeat(event: NoteOn, now: number, period: number, shape: VoiceShape): VoiceEnvelope {
+    this.releaseHeld(event.voice, now);
+    const block = this.controls.blockDuration;
+    const gate = Math.max(block, Math.min(period * .55, period - block - .006));
+    const rise = Math.min(shape.envelope.attack / 1000, gate * .7);
+    const tail = Math.min(shape.tail, Math.max(.005, period * .30 - block));
+    const voice = this.start(event, now, now, {
+      ...shape, minimum: 0, tail,
+      parameters: { ...shape.parameters, attack: rise, release: tail },
+    }, true);
+    this.held.set(event.voice, voice);
+    voice.releaseAt = voice.startedAt + gate;
+    // The existing Faust release reaches zero linearly. Reserve a block for
+    // rounding; unlike a stolen voice this needs no additional cut/reset.
+    voice.freeAt = voice.releaseAt + tail + block;
+    this.controls.write(voice.index, { gate: 0 }, voice.releaseAt);
+    return voice;
+  }
+
   releaseHeld(id: string, now: number): void {
     const voice = this.held.get(id);
     if (!voice) return;
     this.held.delete(id);
+    if (Number.isFinite(voice.releaseAt)) {
+      if (now < voice.releaseAt) this.controls.write(voice.index, { gate: 0 }, Math.max(now, voice.startedAt));
+      return;
+    }
     this.release(voice, now);
   }
 
@@ -55,10 +80,17 @@ export class FaustVoiceBank {
     }
   }
 
-  private start(event: NoteOn, now: number, at: number, shape: VoiceShape): Voice {
+  private start(event: NoteOn, now: number, at: number, shape: VoiceShape, repeat = false): Voice {
     const index = this.chooseSlot(now, at);
     const previous = this.slots[index];
-    if (previous && previous.freeAt > now) this.cancel(previous, now);
+    if (previous) {
+      // Finishing a near-silent tail is quicker than restarting the 5 ms
+      // stealing fade. Never queue beyond that existing reuse budget.
+      if (repeat && previous.releaseAt <= now && previous.freeAt <= now + FADE_SECONDS + this.controls.blockDuration) {
+        at = Math.max(at, previous.freeAt);
+      } else if (previous.freeAt > now) this.cancel(previous, now);
+      if (this.held.get(previous.id) === previous) this.held.delete(previous.id);
+    }
     const startedAt = Math.max(at, this.reusableAt[index]);
     const harp = event.timbre === 'harp';
     this.stamp = (this.stamp % 1048575) + 1;

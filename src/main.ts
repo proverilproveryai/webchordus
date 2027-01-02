@@ -1,5 +1,6 @@
 import { mountTempoDigits } from './tempo-digits.ts';
 import './surface.css';
+import { Synth } from './audio.ts';
 import { mountGrid } from './harmonic-grid.ts';
 import './visuals/font.ts';
 import { mountInstrument } from './instrument-ui.ts';
@@ -21,6 +22,7 @@ const entry = document.querySelector<HTMLElement>('#entry')!;
 const enter = document.querySelector<HTMLButtonElement>('#enter-fullscreen')!;
 const template = document.querySelector<HTMLTemplateElement>('#instrument-template')!;
 const root = document.documentElement;
+const synth = new Synth();
 let application: HTMLElement | undefined;
 let instrument: ReturnType<typeof mountInstrument> | undefined;
 let fullscreen: HTMLButtonElement | undefined;
@@ -156,7 +158,7 @@ function showInstrument(): void {
     document.body.append(application);
     const visual = layoutEditors(application);
     const observeVisual = mountPerformanceVisual(visual, performanceAtlas);
-    instrument = mountInstrument(false, observeVisual);
+    instrument = mountInstrument(false, observeVisual, synth);
     application.querySelector<HTMLButtonElement>('#back-to-launcher')?.addEventListener('click', leaveInstrument);
     fullscreen = application.querySelector<HTMLButtonElement>('#instrument-fullscreen')!;
     fullscreen.addEventListener('click', requestFullscreen);
@@ -171,6 +173,7 @@ function showInstrument(): void {
   syncFullscreen();
   window.scrollTo(0, 0);
   if (!live) instrument?.openDefaultSection();
+  void instrument?.startAudio();
 }
 
 function hideInstrument(): void {
@@ -240,10 +243,15 @@ if (pages) {
 enter.addEventListener('click', () => {
   if (needsInstallation() || (!pages && !orientationAllowed())) return;
   wantsInstrument = true;
+  synth.setMuted(false);
   stopPoster();
-  if (!activeScreen()) void requestFullscreen();
   if (orientationAllowed()) showInstrument();
-  else syncMobileLaunch();
+  else {
+    // Unlock while START still owns the gesture, before the rotation prompt.
+    if (typeof AudioContext === 'function') void synth.resumeMaster().catch(() => {});
+    syncMobileLaunch();
+  }
+  if (!activeScreen()) void requestFullscreen();
 });
 for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, syncFullscreen);
 for (const name of ['fullscreenerror', 'webkitfullscreenerror']) document.addEventListener(name, fullscreenError);

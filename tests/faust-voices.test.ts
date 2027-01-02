@@ -125,3 +125,29 @@ test('each channel starts with its own ADSR and stores it per model', () => {
   a.model = 'classic';
   assert.equal(voiceShape(a).tail, .85);
 });
+
+test('Chord repeats finish before reuse without changing the saved patch', () => {
+  for (const model of ['classic', 'vintage-poly'] as const) {
+    for (const block of [128/48000, 512/48000]) {
+      for (const division of [8,16,32,64]) {
+        const patch = createPatch('A');
+        patch.model = model;
+        const original = voiceShape(patch);
+        const {bank,cuts,writes} = fixture(block);
+        const period = 2/ division;
+        for (let step=0; step<32; step++) {
+          const now = step*period;
+          for (let i=0; i<12; i++) {
+            const voice = bank.repeat(attack(String(i)), now, period, original);
+            assert.ok(voice.freeAt <= now + period);
+            assert.ok(voice.releaseAt > voice.startedAt);
+            assert.equal(writes.at(-1)?.values.gate,0);
+          }
+          for (let i=0; i<12; i++) bank.releaseHeld(String(i),now+period*.55);
+        }
+        assert.equal(cuts.length,0);
+        assert.deepEqual(original,voiceShape(patch));
+      }
+    }
+  }
+});

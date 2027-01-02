@@ -42,9 +42,10 @@ function mountScaleMenu<T>(id: string, label: string, values: readonly T[], titl
   return menu.close;
 }
 
-export function mountInstrument(suspendOnBlur: boolean, observer?: (event: PerformanceEvent) => void): {
+export function mountInstrument(suspendOnBlur: boolean, observer?: (event: PerformanceEvent) => void, synth = new Synth()): {
   silence: () => void;
   openDefaultSection: () => void;
+  startAudio: () => Promise<void>;
 } {
   const audioButton = element<HTMLButtonElement>('audio');
   const application = audioButton.closest<HTMLElement>('.instrument')!;
@@ -85,7 +86,6 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
     liveWarning.textContent = label;
   };
   const harmony = new SharedHarmony();
-  const synth = new Synth();
   let releaseEffectHolds = () => {};
   let lab: ReturnType<typeof mountChordLab> | undefined;
   const browser = setupMidiPanel(silence, runArps, sessionChanged, () => {
@@ -317,33 +317,52 @@ export function mountInstrument(suspendOnBlur: boolean, observer?: (event: Perfo
   });
 
   let enablingAudio = false;
+  function showAudio() {
+    const unavailable = typeof AudioContext !== 'function';
+    const ready = synth.state === 'running' && (lab?.active || synth.mainReady);
+    audioButton.disabled = unavailable || enablingAudio;
+    audioButton.dataset.sound = enablingAudio ? 'loading' : !ready ? 'error' : synth.isMuted ? 'muted' : 'active';
+    audioButton.textContent = enablingAudio ? '…' : unavailable ? 'Нет звука' :
+      !ready ? 'Ошибка ↻' : synth.isMuted ? 'Unmute' : 'Mute';
+    audioButton.title = unavailable ? 'Web Audio недоступен' :
+      !ready ? 'Повторить запуск звука' : synth.isMuted ? 'Вернуть звук' : 'Заглушить звук';
+  }
+
+  async function startAudio() {
+    if (enablingAudio) return;
+    if (typeof AudioContext === 'undefined') return showAudio();
+    enablingAudio = true;
+    showAudio();
+    try {
+      // Chord Lab unlocks the master on START without enabling its Local route.
+      if (lab?.active) await synth.resumeMaster();
+      if (!lab?.active) await synth.enable();
+    } catch (error) {
+      console.warn('Audio startup failed', error);
+    } finally {
+      enablingAudio = false;
+      showAudio();
+    }
+  }
+
   synth.onStateChange = state => {
     if (state !== 'running') {
       if (lab?.active) lab.interrupt();
       else silence();
     }
-    if (enablingAudio || (state === 'running' && !synth.mainReady)) return;
-    audioButton.disabled = state === 'running';
-    audioButton.textContent = state === 'running' ? 'Звук включён' : 'Восстановить звук';
+    showAudio();
   };
-  audioButton.addEventListener('click', async () => {
-    if (enablingAudio) return;
-    enablingAudio = true;
-    audioButton.disabled = true;
-    audioButton.textContent = 'Запуск звука…';
-    try {
-      await synth.enable();
-      audioButton.disabled = true;
-      audioButton.textContent = 'Звук включён';
-    } catch {
-      audioButton.disabled = false;
-      audioButton.textContent = 'Повторить запуск звука';
-    } finally {
-      enablingAudio = false;
-    }
+  if (lab) element('instrument-score-view').addEventListener('click', () => {
+    if (!synth.mainReady) void startAudio();
+  });
+  audioButton.addEventListener('click', () => {
+    if (audioButton.dataset.sound === 'active' || audioButton.dataset.sound === 'muted') {
+      synth.setMuted(!synth.isMuted);
+      showAudio();
+    } else void startAudio();
   });
 
   if (observer) publish({ type: 'chord', at: performance.now(), harmony: harmony.current });
   runArps();
-  return { silence: suspend, openDefaultSection };
+  return { silence: suspend, openDefaultSection, startAudio };
 }

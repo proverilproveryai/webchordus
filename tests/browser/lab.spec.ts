@@ -105,7 +105,7 @@ test('starts the existing Faust audio engine from a user gesture', async ({ page
   await loadSurface(page, 'atlas');
   test.skip(!await page.evaluate(() => typeof AudioContext === 'function'), 'This WebKit build has no Web Audio API');
   await page.locator('#audio').click();
-  await expect(page.locator('#audio')).toHaveText('Звук включён');
+  await expect(page.locator('#audio')).toHaveText('Mute');
 });
 
 test('updates BPM, velocity and actual arpeggiator steps', async ({ page }) => {

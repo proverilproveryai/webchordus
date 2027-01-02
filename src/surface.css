@@ -1753,3 +1753,7 @@ button.primary:enabled, #live-pair:enabled {
     .bend-wheel, .pulse-rings, .pulse button, .module-toolbar .knob) {
   touch-action: none;
 }
+
+#audio[data-sound="active"] { background: var(--blue); color: var(--milk); border-color: var(--blue); }
+#audio[data-sound="muted"], #audio[data-sound="error"] { background: transparent; color: var(--black); border-color: currentColor; }
+#audio[data-sound="error"] { border-style: dashed; }

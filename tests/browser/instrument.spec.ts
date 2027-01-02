@@ -435,8 +435,7 @@ test('Vintage Poly loads and retains separate modulation controls on A and B', a
   await a.getByRole('combobox').selectOption('vintage-poly');
   await expect(a.getByRole('slider', { name: 'Sub' })).toHaveAttribute('aria-valuetext', '60%');
   if (browserName === 'chromium') {
-    await page.locator('#audio').click();
-    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await expect(page.locator('#audio')).toHaveText('Mute');
   }
 });
 
@@ -499,8 +498,7 @@ for (const fallback of [false, true]) {
       await editorChannel(page, 'A').click();
       await expect(release).toHaveValue('1360');
 
-      await page.locator('#audio').click();
-      await expect(page.locator('#audio')).toHaveText('Звук включён');
+      await expect(page.locator('#audio')).toHaveText('Mute');
       const major = (await page.getByRole('button', { name: 'C', exact: true }).boundingBox())!;
       await page.mouse.move(major.x + major.width / 2, major.y + major.height / 2);
       await page.mouse.down();
@@ -539,8 +537,7 @@ for (const fallback of [false, true]) {
     await expect(a.getByRole('slider', { name: 'Damp' })).toHaveValue('45');
     await expect(ringA).toHaveValue('42');
     await ringA.fill('82');
-    await page.locator('#audio').click();
-    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await expect(page.locator('#audio')).toHaveText('Mute');
     await editorChannel(page, 'B').click();
     await b.getByRole('combobox').selectOption('dub-resonator');
     await expect(ringB).toHaveValue('42');
@@ -661,8 +658,7 @@ for (const fallback of [false, true]) {
     }, fallback);
     const meter = await soundMeter(page, false);
     await open(page);
-    await page.locator('#audio').click();
-    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await expect(page.locator('#audio')).toHaveText('Mute');
     const loaded = () => page.evaluate(() => (window as any).newFx as { worklets: string[]; scripts: number });
     let scripts = (await loaded()).scripts;
     async function verify(effect: string) {
@@ -739,8 +735,7 @@ for (const fallback of [false, true]) {
     await open(page);
     await page.locator('#tab-effects').click();
     await page.locator('#tab-fx-reverb').click();
-    await page.locator('#audio').click();
-    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await expect(page.locator('#audio')).toHaveText('Mute');
     const before = await observed();
     await page.getByRole('button', { name: 'Reclock', exact: true }).click();
     await expect.poll(observed).toEqual(fallback
@@ -1385,8 +1380,7 @@ test('MIDI Master routes, hot plug, Panic and clock under musical load', async (
   await page.locator('.key').first().click();
   await page.locator('#upper-channel').selectOption('16');
   expect((await messages()).some(m => m.id === 'A' && m.data[0] === 129)).toBeTruthy();
-  await page.locator('#audio').click();
-  await expect(page.locator('#audio')).toHaveText('Звук включён');
+  await expect(page.locator('#audio')).toHaveText('Mute');
   await page.locator('#tab-effects').click();
   await page.locator('#tab-fx-FX1').click();
   await page.locator('#fx-FX1-type').selectOption('auto-wah');
@@ -2104,8 +2098,7 @@ test('External Clock beat follows Arp, freezes on Stop and exports the incoming 
   const { packets, errors } = await externalRig(page);
   const dial = page.locator('#transport-tempo');
   if (page.context().browser()?.browserType().name() === 'chromium') {
-    await page.locator('#audio').click();
-    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await expect(page.locator('#audio')).toHaveText('Mute');
     await page.locator('#tab-effects').click();
     await page.locator('#tab-fx-FX1').click();
     await page.locator('#fx-FX1-type').selectOption('auto-wah');
@@ -2363,7 +2356,7 @@ test('10C Chord bench isolates MIDI, local interruptions and profile changes', a
   const sent=()=>page.evaluate(()=>(window as any).notes.filter((b:number[])=>b[0]===144||b[0]===128));
   await pad.click();
   expect(await sent()).toHaveLength(6);
-  expect(await page.evaluate(()=>!!(window as any).probe)).toBe(false);
+  expect(await page.evaluate(()=>!!(window as any).probe)).toBe(await page.evaluate(()=>typeof AudioContext === 'function'));
   await page.click('#lab-midi');
   await pad.click();
   expect(await sent()).toHaveLength(6);
@@ -2549,9 +2542,8 @@ for (const fallback of [false,true]) {
     await page.click('#lab-local');
     await expect.poll(count).toBe(0);
     await page.click('#instrument-score-view');
-    await page.click('#audio');
     await expect.poll(count).toBe(6);
-    await expect(page.locator('#audio')).toHaveText('Звук включён');
+    await expect(page.locator('#audio')).toHaveText('Mute');
     await page.click('#instrument-pads-view');
     await page.click('#lab-local');
     await expect.poll(count).toBe(7);
@@ -2562,3 +2554,54 @@ for (const fallback of [false,true]) {
     await expect.poll(()=>meter.read('peak')).toBeGreaterThan(.005);
   });
 }
+
+test('START activates sound and Mute leaves Chord repeats and Clock running', async ({page,browserName}) => {
+  test.skip(browserName !== 'chromium');
+  const meter = await soundMeter(page,false);
+  await connectMidi(page,'/?chord-lab');
+  const audio = page.locator('#audio');
+  await expect(audio).toHaveText('Mute');
+  await expect(page.locator('#lab-local')).not.toBeChecked();
+  await page.locator('#web-sync input').first().check();
+  await page.click('#tab-midi');
+  await page.click('#lab-local');
+  await expect(page.locator('#chord-lab output')).toHaveText('Ready');
+  await page.click('#padboard-retrigger-toggle');
+  await page.click('#transport-toggle');
+  await page.locator('[data-pad="56"]').hover();
+  await page.mouse.down();
+  await expect.poll(()=>meter.read('peak')).toBeGreaterThan(.005);
+  const toggle = () => audio.evaluate((el:HTMLButtonElement)=>el.click());
+  await toggle();
+  await expect(audio).toHaveText('Unmute');
+  await expect(page.locator('#lab-local')).toBeChecked();
+  await page.waitForTimeout(150);
+  await meter.reset();
+  await page.evaluate(()=>{(window as any).packets.length=0;});
+  await page.waitForTimeout(500);
+  expect(await meter.read('peak')).toBeLessThan(.001);
+  const packets:number[][]=await page.evaluate(()=>(window as any).packets);
+  expect(packets.filter(p=>p[0]===144).length).toBeGreaterThan(3);
+  expect(packets.filter(p=>p[0]===248).length).toBeGreaterThan(5);
+  await toggle();
+  await expect.poll(()=>meter.read('recent')).toBeGreaterThan(.005);
+  await page.mouse.up();
+});
+
+test('START plays Chords immediately and unavailable audio has a distinct state', async ({page})=>{
+  const meter=await soundMeter(page,false);
+  await open(page);
+  const button=page.locator('#audio');
+  if (!await page.evaluate(()=>typeof AudioContext==='function')) {
+    await expect(button).toHaveAttribute('data-sound','error');
+    await expect(button).toBeDisabled();
+    return;
+  }
+  await expect(button).toHaveText('Mute');
+  await page.locator('.key').first().click();
+  await expect.poll(()=>meter.read('peak')).toBeGreaterThan(.005);
+  await button.click();
+  await expect(button).toHaveText('Unmute');
+  await page.click('#instrument-pads-view');
+  await expect(button).toHaveText('Unmute');
+});

@@ -22,7 +22,8 @@ export const DEFAULT_OUTPUT_LEVEL = 1;
 
 export class Synth {
   private context?: AudioContext;
-  private mix?: DynamicsCompressorNode;
+  private mix?: GainNode;
+  private muted = false;
   private buses?: Record<PlayingWindow, GainNode>;
   private outputs?: Record<SynthSlot, GainNode>;
   private sends?: WindowRoutes;
@@ -284,6 +285,23 @@ export class Synth {
   }
 
   get mainReady() { return !!this.voices; }
+  get isMuted() { return this.muted; }
+
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    if (!this.mix) return;
+    const at = this.mix.context.currentTime;
+    const gain = this.mix.gain;
+    gain.cancelScheduledValues(at);
+    gain.setTargetAtTime(muted ? 0 : 1, at, .005);
+    gain.setValueAtTime(muted ? 0 : 1, at + .04);
+  }
+
+  async resumeMaster() {
+    const context = this.context ?? this.createContext();
+    await context.resume();
+    if (context.state !== 'running') throw new Error('Audio unavailable');
+  }
 
   // Local and A/B share the master, never the sends or the voice allocator.
   async prepareChord(model: 'classic' | 'vintage-poly') {
@@ -318,7 +336,9 @@ export class Synth {
 
   private createContext(): AudioContext {
     const context = new AudioContext({ latencyHint: 'interactive' });
-    this.mix = createMasterLimiter(context, context.destination);
+    this.mix = context.createGain();
+    this.mix.gain.value = this.muted ? 0 : 1;
+    this.mix.connect(createMasterLimiter(context, context.destination));
     this.context = context;
     context.addEventListener('statechange', () => {
       if (this.context === context) this.onStateChange?.(context.state);

@@ -96,15 +96,20 @@ export function mountChordLab(app: HTMLElement, synth: Synth, pads: WebPads) {
   for (const button of app.querySelectorAll('#instrument-pads-view,#instrument-score-view,[data-pad-mode]')) {
     button.addEventListener('click', view);
   }
-  pads.chordOutput = (pad, pitches, velocity) => {
+  pads.chordOutput = (pad, pitches, velocity, period) => {
     if (!route || route.context.state !== 'running') return false;
     const { bank, context } = route;
     const now = context.currentTime;
     const shape = velocity ? voiceShape(patch) : undefined;
     for (const note of pitches) {
       const voice = 'pads:' + pad + ':' + note;
-      if (shape) bank.attack({ type: 'noteOn', window: 'upper', voice, note, velocity, timbre: 'chord' }, now, 0, shape);
-      else bank.releaseHeld(voice, now);
+      if (!shape) {
+        bank.releaseHeld(voice, now);
+        continue;
+      }
+      const event = { type: 'noteOn', window: 'upper', voice, note, velocity, timbre: 'chord' } as const;
+      if (period) bank.repeat(event, now, period, shape);
+      else bank.attack(event, now, 0, shape);
     }
     return true;
   };

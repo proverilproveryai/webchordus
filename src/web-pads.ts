@@ -23,7 +23,7 @@ export class WebPads {
   private midi: MidiOutput;
   private transport: TransportSource;
   private wake: () => void;
-  chordOutput?: (pad: number, pitches: readonly number[], velocity: number) => boolean;
+  chordOutput?: (pad: number, pitches: readonly number[], velocity: number, period?: number) => boolean;
   onAttack?: (pad: number) => void;
   playing = false;
 
@@ -37,11 +37,11 @@ export class WebPads {
     return [...this.held.values()].some(p => Number.isFinite(p.next) || Number.isFinite(p.until));
   }
 
-  private send(p: Held, velocity = 0) {
+  private send(p: Held, velocity = 0, period?: number) {
     this.midi.play(p.pitches.map(note => ({
       type: velocity ? 'noteOn' : 'noteOff', window: 'pads', voice: p.pad + ':' + note, note, velocity,
     })));
-    const local = !p.drum && this.chordOutput?.(p.pad, p.pitches, velocity);
+    const local = !p.drum && this.chordOutput?.(p.pad, p.pitches, velocity, period);
     if (velocity && (p.drum || !this.chordOutput || local || this.midi.hasPadRoute)) this.onAttack?.(p.pad);
   }
 
@@ -98,7 +98,7 @@ export class WebPads {
           p.next = nextHit(this.settings.rhythm, clock.beat + 1e-6);
         } else {
           p.last = beat;
-          this.send(p, padVelocity(this.settings, p.pitches[0], beat));
+          this.send(p, padVelocity(this.settings, p.pitches[0], beat), (p.next - beat) * 60 / clock.bpm);
           p.until = beat + (p.next - beat) * .55;
         }
       }
